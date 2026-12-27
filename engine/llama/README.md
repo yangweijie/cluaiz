@@ -580,16 +580,17 @@ the compile. `CLUAIZ_LAZY_HOST_WEIGHTS=off` turns it off for every load.
 
 ## Pack-of-Pups ternary types (llama.cpp fork)
 
-**What it does:** the fork's ggml has two CPU-only types for the ternary weights of a Pack-of-Pups pack:
+**What it does:** the fork's ggml has two types for the ternary weights of a Pack-of-Pups pack:
 `GGML_TYPE_PUPS_E` (44, expert rows: 256 values per block in 70 bytes) and `GGML_TYPE_PUPS_L` (45, row-lookup
-table: 128 values per block in 28 bytes). `pups_e` is used by `MUL_MAT` and `MUL_MAT_ID` through a dot product
-against Q8_K; `pups_l` is used by `GET_ROWS` only. The 2-bit step levels are not stored in the blocks. They are
+table: 128 values per block in 28 bytes). `pups_e` is used by `MUL_MAT` and `MUL_MAT_ID` on the CPU through a dot
+product against Q8_K, and by `MUL_MAT_ID` on Vulkan through a compute shader with Q8_1 activations; `pups_l` is
+used by `GET_ROWS` only. The 2-bit step levels are not stored in the blocks. They are
 one process-wide table, set from the optional F32[4] GGUF key `pups.levels` at load; a `pups_e` or `pups_l`
 tensor without levels fails the load. `LLAMA_FTYPE_MOSTLY_PUPS_E = 43` names the file type, and `qwen4exp` is
 on the list of architectures that accept `prism.hadamard` folded weights.
 
-**Where the code is:** patch 4 in [`llama.cpp/CLUAIZ_PATCHES.md`](llama.cpp/CLUAIZ_PATCHES.md). The test is
-`llama.cpp/tests/test-pups-quants.cpp`.
+**Where the code is:** patches 4 (CPU types) and 5 (Vulkan experts) in
+[`llama.cpp/CLUAIZ_PATCHES.md`](llama.cpp/CLUAIZ_PATCHES.md). The test is `llama.cpp/tests/test-pups-quants.cpp`.
 
 **Decisions and why:**
 
@@ -598,7 +599,7 @@ on the list of architectures that accept `prism.hadamard` folded weights.
 | Keep the weights ternary in the block types | 32.2 B expert weights are 8.7 GB as ternary and 34 GB as Q8_0; the pack has to stay near 16 GB | materialize Q8_0 or bf16 (does not fit in RAM or on disk) |
 | One process-wide levels table | the levels are 4 float32 constants of the pack format, and they are not in the blocks | store a fp16 step per group in the block (+2 GB of experts) |
 | Refuse a second, different levels table | a wrong step decodes wrong weights silently | take the last values (a second model in the same process would corrupt the first) |
-| CPU only | the two types are for a CPU run; Vulkan has no kernels for them and `supports_op` sends the weights back to the CPU | write Vulkan and Metal kernels first |
+| CPU kernels first, Vulkan for the experts later | the CPU path made the model run; the Vulkan expert shader (patch 5) came after it and keeps the CPU path unchanged | Vulkan and Metal kernels before any CPU run |
 | `pups_l` refuses `MUL_MAT` | it has no dot product; the refusal is on the type, not on a NULL `vec_dot` (Q8_1, Q8_K and I32 also have none) | test `vec_dot == NULL` (would also refuse valid types) |
 | An AVX2 kernel for `pups_e` in `arch/x86/quants.c` | the generic kernel took two integer divisions per value and a `sqrtf` per group of 4: 0.37 GMAC/s per thread, and the chat ran at 4.8 tokens/s of prompt and 2.5 tokens/s of generation | an AVX-512 kernel (this laptop CPU has none); a multi-column kernel, see Pending |
 
@@ -622,22 +623,29 @@ floats in a different order.
 
 **Vulkan build** (2026-12-27, `cargo build -p cmd --no-default-features --features vulkan`, Vulkan SDK 1.4.350,
 the same laptop): the `vulkan` feature of `llama-engine` sets `GGML_VULKAN=ON` and the Engine loads
-`ggml-vulkan.dll` from its own folder; no code change was needed. The backend lists the iGPU (shared memory,
-27.42 GB) and its `supports_op` refuses `pups_e` and `pups_l`, so the loader keeps the 80 expert tensors and the
-lookup table in the CPU buffer (VRAM taken 3.26 GB of the 11.26 GB planned). The four questions at context 4096,
-MTP off in both runs: prompt 22.2 / 34.6 / 32.1 / 34.4 tokens/s and generation 8.7 / 10.1 / 10.8 / 10.7 with
-Vulkan, against 26.2 / 31.9 / 26.6 / 34.8 and 10.2 / 11.9 / 12.1 / 11.8 CPU-only. Prompt processing is about the
-same and generation is about 12% slower: the expert work stays on the CPU and the iGPU shares memory with it. The
-planner also does not know that the ternary weights cannot leave the CPU (it planned 11.26 GB on the GPU and put
-4.68 GB in RAM), so the first answer reads the experts from the page cache. For this model the CPU-only build
-stays the better choice.
+`ggml-vulkan.dll` from its own folder. Patch 5 adds the ternary expert shader, so the Vulkan backend now accepts
+`MUL_MAT_ID` on `pups_e` and the experts run on the iGPU; the 4.68 GB lookup table stays in RAM (the planner says
+"input embeddings always CPU"). Full GPU placement, 41 blocks on the GPU, VRAM taken 12.32 GB of the 25.34 GB
+usable.
+
+Checked four ways. One `MUL_MAT_ID` over real expert blocks: GPU max abs error 0.0067 against a double reference,
+CPU q8_K 0.0030 (the rest is Q8_1 against Q8_K activation rounding). Full-model logits of one prompt: cosine
+0.9988, KL 0.0093, same top-1, top-10 10/10, top-50 48/50. `cluaiz bench --placements`: Full GPU pp128 36.4
+and tg32 14.0 tokens/s, GPU + RAM split 35.5 and 13.7, CPU only 31.8 and 7.0. The four e2e questions passed all
+23 checks.
+
+Generation is 2x the CPU and prompt processing about the same. The dense Q8_0 weights are 2.97 GB per token
+against 0.27 GB of selected experts, so the dense matvecs dominate on both devices, and the ternary kernel only
+adds a little. The ternary shader also decodes its trits with integer divisions per value, which is slow on a
+GPU; a lookup table would cut that part.
 
 **Pending:**
 
 | Item | Why it matters | Needs |
 |---|---|---|
 | A faster prompt path | prompt processing runs at 21 to 28 tokens/s; `vec_dot` decodes every weight block again for each column, and other types have multi-column kernels for this (`ggml_gemm_q8_0_4x4_q8_0`) | a `gemm`-style `pups_e` kernel and a hook in `ggml_compute_forward_mul_mat` |
-| Vulkan, Metal | both types are CPU only; a GPU plan copies those weights to the CPU | kernels for the two types, or a plan that keeps them on the CPU |
+| Metal | `pups_e` has a Vulkan path; Metal has no kernels for either type, so a GPU plan copies those weights to the CPU | Metal kernels for the two types |
+| A faster Vulkan ternary kernel | the shader decodes its trits with integer divisions per value; the dense Q8_0 weights dominate the time anyway | a trit lookup table, like the CPU AVX2 kernel |
 | A second model with other levels | it fails the load by design | a step stored in the block if that is ever needed |
 
 ## MTP speculative decoding
