@@ -255,13 +255,40 @@ impl NativeLlama {
             ctx_params.flash_attn_type, ctx_params.n_threads, ctx_params.n_threads_batch
         );
 
-        // MTP: a recurrent or hybrid model keeps a few recurrent-state snapshots so a refused guess
-        // can be rolled back (llama.cpp `need_n_rs_seq`: the draft size)
-        let n_layer_nextn = unsafe { llama_cpp::llama_model_n_layer_nextn(model_ptr) };
+        // MTP: the NextN layers come from a separate draft model when CLUAIZ_MTP_DRAFT names one
+        // (the MTP head as its own GGUF, swappable), else from the model's own NextN layers
+        // (llama.cpp `load_mtp`). The draft model takes the main model's device settings; it is
+        // freed after the context and its drafter.
+        let mut draft_model_ptr: *mut std::ffi::c_void = std::ptr::null_mut();
+        if mtp_requested {
+            match std::env::var("CLUAIZ_MTP_DRAFT") {
+                Ok(path) if !path.trim().is_empty() => match std::ffi::CString::new(path.clone()) {
+                    Ok(c_path) => {
+                        let mut draft_params = model_params;
+                        draft_params.load_mtp = false;
+                        draft_params.progress_callback = None;
+                        let draft = unsafe { llama_cpp::llama_model_load_from_file(c_path.as_ptr(), draft_params) };
+                        if draft.is_null() {
+                            warn!("🔮 [MTP] CLUAIZ_MTP_DRAFT={path} did not load: decoding without MTP");
+                        } else {
+                            info!("🔮 [MTP] Draft model loaded from {path}");
+                            draft_model_ptr = draft;
+                        }
+                    }
+                    Err(_) => warn!("🔮 [MTP] CLUAIZ_MTP_DRAFT has a NUL byte: ignored"),
+                },
+                _ => {}
+            }
+        }
+        let draft_nextn_model = if draft_model_ptr.is_null() { model_ptr } else { draft_model_ptr };
+        let n_layer_nextn = unsafe { llama_cpp::llama_model_n_layer_nextn(draft_nextn_model) };
         let mtp_draft_max = crate::native::speculative::draft_max();
         let mtp_wanted = mtp_requested && n_layer_nextn > 0;
         if mtp_requested && n_layer_nextn <= 0 {
-            info!("🔮 [MTP] MTP asked for, but this model has no multi-token-prediction layers: decoding without it");
+            info!(
+                "🔮 [MTP] MTP asked for, but {} has no multi-token-prediction layers: decoding without it",
+                if draft_model_ptr.is_null() { "this model" } else { "the draft model" }
+            );
         }
         if mtp_wanted {
             ctx_params.n_rs_seq = ctx_params.n_rs_seq.max(mtp_draft_max as u32);
@@ -323,13 +350,19 @@ impl NativeLlama {
             keys_can_shift: cluaiz_core::KvCacheQuantization::keys_can_shift(ctx_params.type_k),
             mtp: None,
             mtp_guard,
+            mtp_draft_model: draft_model_ptr,
             decode_per_second: None,
             moe_prefetch_bytes: 0,
         };
         if mtp_wanted {
-            match crate::native::speculative::MtpDrafter::new(model_ptr, ctx_ptr, mtp_draft_max) {
+            match crate::native::speculative::MtpDrafter::new(model_ptr, draft_model_ptr, ctx_ptr, mtp_draft_max) {
                 Ok(drafter) => {
-                    info!("🔮 [MTP] Drafting up to {} tokens per step with the model's {} NextN layer(s)", drafter.n_max(), n_layer_nextn);
+                    info!(
+                        "🔮 [MTP] Drafting up to {} tokens per step with the {} {} NextN layer(s)",
+                        drafter.n_max(),
+                        if draft_model_ptr.is_null() { "model's" } else { "draft model's" },
+                        n_layer_nextn
+                    );
                     llama.mtp = Some(drafter);
                 }
                 Err(reason) => warn!("🔮 [MTP] Not used: {reason}"),

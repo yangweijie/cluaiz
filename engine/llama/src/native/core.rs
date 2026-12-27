@@ -41,11 +41,14 @@ pub struct NativeLlama {
     pub prompt_cache: crate::native::prompt_cache::PromptCache,
     /// Positions in the KV can be moved (not with quantized keys, see `keys_can_shift`)
     pub keys_can_shift: bool,
-    /// llama.cpp's MTP drafter over the model's NextN layers (MTP asked for and a model that has
-    /// them); freed before the context
+    /// llama.cpp's MTP drafter over the NextN layers (MTP asked for and a draft that has them);
+    /// freed before the context
     pub mtp: Option<crate::native::speculative::MtpDrafter>,
     /// Stop drafting in an answer where MTP is slower than plain decoding (Auto; see `stream/mtp_guard.rs`)
     pub mtp_guard: bool,
+    /// A separate draft model for MTP (`CLUAIZ_MTP_DRAFT`), null when the model's own NextN layers
+    /// are used; freed after the context and the drafter
+    pub mtp_draft_model: *mut std::ffi::c_void,
     /// Decode speed (tokens per second) of the last answer long enough to measure; Auto effort
     /// turns it into a thinking ceiling (`ThinkingBudget::limit`). None until the first such answer.
     pub decode_per_second: Option<f64>,
@@ -650,6 +653,11 @@ impl Drop for NativeLlama {
             if !self.ctx_ptr.is_null() {
                 self.clear_moe_prefetch();
                 llama_cpp::llama_free(self.ctx_ptr);
+            }
+            // The draft context (freed with the drafter) reads the draft model: freed after it
+            if !self.mtp_draft_model.is_null() {
+                llama_cpp::llama_model_free(self.mtp_draft_model);
+                self.mtp_draft_model = std::ptr::null_mut();
             }
             if !self.model_ptr.is_null() {
                 llama_cpp::llama_model_free(self.model_ptr);

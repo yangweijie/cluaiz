@@ -13,7 +13,7 @@ use std::ffi::{c_char, c_void, CStr};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 unsafe extern "C" {
-    fn cluaiz_mtp_init(model: *mut c_void, ctx: *mut c_void, n_max: i32, p_min: f32, err: *mut c_char, err_len: usize) -> *mut c_void;
+    fn cluaiz_mtp_init(model: *mut c_void, model_dft: *mut c_void, ctx: *mut c_void, n_max: i32, p_min: f32, err: *mut c_char, err_len: usize) -> *mut c_void;
     fn cluaiz_mtp_free(mtp: *mut c_void);
     fn cluaiz_mtp_n_max(mtp: *const c_void) -> i32;
     fn cluaiz_mtp_process(mtp: *mut c_void, tokens: *const i32, pos: *const i32, output: *const i8, n_tokens: i32) -> bool;
@@ -77,11 +77,12 @@ pub struct MtpDrafter {
 }
 
 impl MtpDrafter {
-    /// The drafter for `ctx` (made from `model`, loaded with `load_mtp`); the reason when it cannot be made
-    pub fn new(model: *mut c_void, ctx: *mut c_void, n_max: i32) -> Result<Self, String> {
+    /// The drafter for `ctx`: its NextN layers come from `draft` when a separate draft model was
+    /// loaded, else from `model` (loaded with `load_mtp`); the reason when it cannot be made
+    pub fn new(model: *mut c_void, draft: *mut c_void, ctx: *mut c_void, n_max: i32) -> Result<Self, String> {
         let mut err = [0 as c_char; 256];
-        // SAFETY: model and ctx are live llama.cpp handles; err has room for its length.
-        let handle = unsafe { cluaiz_mtp_init(model, ctx, n_max, p_min(), err.as_mut_ptr(), err.len()) };
+        // SAFETY: model, draft and ctx are live llama.cpp handles; err has room for its length.
+        let handle = unsafe { cluaiz_mtp_init(model, draft, ctx, n_max, p_min(), err.as_mut_ptr(), err.len()) };
         if handle.is_null() {
             // SAFETY: the bridge writes a NUL-terminated string within the buffer.
             return Err(unsafe { CStr::from_ptr(err.as_ptr()) }.to_string_lossy().into_owned());

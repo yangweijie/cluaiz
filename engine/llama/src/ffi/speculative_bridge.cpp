@@ -25,19 +25,24 @@ static void cluaiz_mtp_error(char * err, size_t err_len, const char * text) {
     }
 }
 
-// The MTP draft context over the target's NextN layers (the model was loaded with `load_mtp`), and
-// llama.cpp's MTP drafter on it. `n_max`: the most tokens drafted per step (llama-server: 3);
-// `p_min`: the drafter's least probability for a guess to be drafted.
-// Returns null with a reason in `err` when the model has no NextN layers or a context cannot be made.
+// The MTP draft context and llama.cpp's MTP drafter on it. The NextN layers come from `model_dft`
+// when a separate draft model is given (the MTP head as its own GGUF, swappable), else from the
+// target model's own NextN layers (loaded with `load_mtp`). `n_max`: the most tokens drafted per
+// step (llama-server: 3); `p_min`: the drafter's least probability for a guess to be drafted.
+// Returns null with a reason in `err` when the draft has no NextN layers or a context cannot be made.
 extern "C" cluaiz_mtp * cluaiz_mtp_init(
         llama_model   * model_tgt,
+        llama_model   * model_dft,
         llama_context * ctx_tgt,
         int32_t         n_max,
         float           p_min,
         char          * err,
         size_t          err_len) {
-    if (llama_model_n_layer_nextn(model_tgt) <= 0) {
-        cluaiz_mtp_error(err, err_len, "the model has no multi-token-prediction layers");
+    llama_model * model = model_dft != nullptr ? model_dft : model_tgt;
+    if (llama_model_n_layer_nextn(model) <= 0) {
+        cluaiz_mtp_error(err, err_len, model_dft != nullptr
+                ? "the draft model has no multi-token-prediction layers"
+                : "the model has no multi-token-prediction layers");
         return nullptr;
     }
     auto * mtp = new cluaiz_mtp();
@@ -65,7 +70,7 @@ extern "C" cluaiz_mtp * cluaiz_mtp_init(
         cparams.n_threads_batch = llama_n_threads_batch(ctx_tgt);
         cparams.ctx_other       = ctx_tgt;
 
-        mtp->ctx_dft = llama_init_from_model(model_tgt, cparams);
+        mtp->ctx_dft = llama_init_from_model(model, cparams);
         if (mtp->ctx_dft == nullptr) {
             cluaiz_mtp_error(err, err_len, "llama.cpp could not create the MTP draft context");
             delete mtp;
