@@ -5,6 +5,7 @@ pub mod capabilities;
 pub mod fetcher;
 pub mod gguf;
 pub mod prober;
+pub mod pups;
 pub mod registry;
 pub mod taxonomy;
 pub mod types;

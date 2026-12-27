@@ -56,6 +56,9 @@ interface-engines/llama/llama.cpp/
 .agent/
 .gemini/
 /scratch/
+# the planning files and the Serena tool state of agent sessions, never committed
+/.planning/
+/.serena/
 cluaiz_neural.log
 error_log.txt
 

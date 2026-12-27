@@ -11,6 +11,7 @@ the program and one in a DLL.
 Read by topic: [Components](#components) (which file does what), [Boundary with llama.cpp](#boundary-with-llamacpp),
 [log lines](#llamacpp-log-lines), [RAM prompt cache](#ram-prompt-cache-off-by-default),
 [MoE expert prefetch](#moe-expert-prefetch-llamacpp-fork-off-unless-the-plan-sets-a-cap),
+[Pack-of-Pups ternary types](#pack-of-pups-ternary-types-llamacpp-fork),
 [MTP speculative decoding](#mtp-speculative-decoding), and two speed investigations against
 llama.cpp ([Windows](#cpu-backends-on-windows-clang-and-llvm-openmp-as-upstream-2026-11-23),
 [disk-read models](#cluaiz-bench-prompt-tokens-and-load-warmup-on-a-model-read-from-the-disk)).
@@ -68,7 +69,7 @@ graph TD
 | [`native/prompt_cache.rs`](src/native/prompt_cache.rs) | RAM prompt cache (llama-server `--cache-ram`): earlier prompts' sequence states and the selection rule; off unless `CLUAIZ_PROMPT_CACHE_MB` is set. |
 | [`native/speech.rs`](src/native/speech.rs) | Experimental libmtmd speech generator, independent backbone/projector, vocabulary-derived language guard and optional authorized speaker PCM through the shared bitmap owner. |
 | [`ffi/reasoning.rs`](src/ffi/reasoning.rs), [`ffi/reasoning_bridge.cpp`](src/ffi/reasoning_bridge.cpp) | Narrow C ABI to the pinned upstream reasoning-budget sampler; no copied budget state machine. |
-| [`llama.cpp/`](llama.cpp/) | The underlying C/C++ inference engine with custom M-RoPE and chat C-ABI patches, the MoE expert prefetch and the load prefetch skip (see below); fork patches and their re-apply steps: [`CLUAIZ_PATCHES.md`](llama.cpp/CLUAIZ_PATCHES.md). |
+| [`llama.cpp/`](llama.cpp/) | The underlying C/C++ inference engine with custom M-RoPE and chat C-ABI patches, the MoE expert prefetch, the load prefetch skip and the Pack-of-Pups ternary types (see below); fork patches and their re-apply steps: [`CLUAIZ_PATCHES.md`](llama.cpp/CLUAIZ_PATCHES.md). |
 | [`native/projection.rs`](src/native/projection.rs) | What a model and context will take per device, from llama.cpp's own no-alloc dry run (the one behind `--fit`), so the planner can correct its byte estimate (`project`, `ProjectedMemory`, `DeviceBytes`). Nothing is allocated. |
 | [`native/load_steps.rs`](src/native/load_steps.rs) | What a chat-model load is doing, for an observer set on the loading thread (`observe`): weights read in percent (llama.cpp's `progress_callback`, set only when someone observes), a fallback llama.cpp's own load took, context creation, warmup. Used by `engine/runtime` load events. |
 | [`native/tokenizer.rs`](src/native/tokenizer.rs) | One native tokenizer (`VocabHandle`) for chat and embedding contexts. |
@@ -114,6 +115,17 @@ sync compares names without their `lib` prefix). Differences from upstream's rel
 LLVM build fails: the build goes on with the MSVC libraries (today's speed) and prints
 `CPU backends built with MSVC, slower than llama.cpp's release: <reason>`. `CLUAIZ_REQUIRE_LLVM_CPU=1` (set by
 the release workflow) makes that a build error, so a release never ships the slow modules.
+
+Visual Studio's own LLVM works for it (2026-12-27): `CLUAIZ_LLVM_DIR` = the `VC\Tools\Llvm\x64\bin` folder of
+Visual Studio 2022 (clang 19.1.5, with `libomp.dll` and `lib\libomp.lib` inside) and Ninja on `PATH`. The ten
+CPU modules built in 7 minutes and replaced the MSVC ones. The lookup does not search that folder by itself.
+The variable has to be on every build command of that machine: a build without it after one with it swaps the
+modules back (`rerun-if-env-changed`).
+
+**The C++ bridges are UTF-8** (2026-12-27). `build.rs` compiles `src/ffi/*_bridge.cpp` with `/utf-8` on MSVC.
+The bridges include the fork's `common/`, and `common/jinja/utils.h` holds a character outside ASCII. cl.exe
+reads a file without a byte order mark in the system code page, and code page 936 turned those bytes into
+`error C2001: newline in constant`. The fork's own CMake build passes the same flag.
 
 **Rule from now on.** Build each backend with the toolchain upstream's release uses for it. On every llama.cpp
 upgrade, read upstream's `.github/workflows/release.yml` (toolchains and CMake options per backend) against this
@@ -566,6 +578,56 @@ the compile. `CLUAIZ_LAZY_HOST_WEIGHTS=off` turns it off for every load.
 | Linux | lazy ranges also get `POSIX_MADV_RANDOM` there (no read-around on faults); not measured | a Linux run with a model larger than RAM |
 | Upstream | a load-prefetch setting upstream would remove patch 3 | an upstream issue or PR (owner's call) |
 
+## Pack-of-Pups ternary types (llama.cpp fork)
+
+**What it does:** the fork's ggml has two CPU-only types for the ternary weights of a Pack-of-Pups pack:
+`GGML_TYPE_PUPS_E` (44, expert rows: 256 values per block in 70 bytes) and `GGML_TYPE_PUPS_L` (45, row-lookup
+table: 128 values per block in 28 bytes). `pups_e` is used by `MUL_MAT` and `MUL_MAT_ID` through a dot product
+against Q8_K; `pups_l` is used by `GET_ROWS` only. The 2-bit step levels are not stored in the blocks. They are
+one process-wide table, set from the optional F32[4] GGUF key `pups.levels` at load; a `pups_e` or `pups_l`
+tensor without levels fails the load. `LLAMA_FTYPE_MOSTLY_PUPS_E = 43` names the file type, and `qwen4exp` is
+on the list of architectures that accept `prism.hadamard` folded weights.
+
+**Where the code is:** patch 4 in [`llama.cpp/CLUAIZ_PATCHES.md`](llama.cpp/CLUAIZ_PATCHES.md). The test is
+`llama.cpp/tests/test-pups-quants.cpp`.
+
+**Decisions and why:**
+
+| Decision | Why | Alternative not taken |
+|---|---|---|
+| Keep the weights ternary in the block types | 32.2 B expert weights are 8.7 GB as ternary and 34 GB as Q8_0; the pack has to stay near 16 GB | materialize Q8_0 or bf16 (does not fit in RAM or on disk) |
+| One process-wide levels table | the levels are 4 float32 constants of the pack format, and they are not in the blocks | store a fp16 step per group in the block (+2 GB of experts) |
+| Refuse a second, different levels table | a wrong step decodes wrong weights silently | take the last values (a second model in the same process would corrupt the first) |
+| CPU only | the two types are for a CPU run; Vulkan has no kernels for them and `supports_op` sends the weights back to the CPU | write Vulkan and Metal kernels first |
+| `pups_l` refuses `MUL_MAT` | it has no dot product; the refusal is on the type, not on a NULL `vec_dot` (Q8_1, Q8_K and I32 also have none) | test `vec_dot == NULL` (would also refuse valid types) |
+| An AVX2 kernel for `pups_e` in `arch/x86/quants.c` | the generic kernel took two integer divisions per value and a `sqrtf` per group of 4: 0.37 GMAC/s per thread, and the chat ran at 4.8 tokens/s of prompt and 2.5 tokens/s of generation | an AVX-512 kernel (this laptop CPU has none); a multi-column kernel, see Pending |
+
+**Measured** (2026-12-27, MSVC 19.44 and VS LLVM 19.1.5, CPU only, shared libraries): `test-pups-quants` passed
+all checks in two builds, baseline x64 and AVX2 (block sizes, the type table of 0..43 unchanged, dequantization
+of both types, the dot product against dequantized weights and against the generic formula on 64 random blocks,
+`GET_ROWS`, row validation and the levels setter), and the `llama` target built. The test binary links
+`ggml-base.dll` and `ggml-cpu.dll`, so the DLL exports are checked too.
+
+Dot product, one thread, rows of 2048 values, 200,000 random dots (the same benchmark against both builds):
+generic 1.115 s (0.37 GMAC/s), AVX2 0.059 s (6.92 GMAC/s), 19x; `q8_0 x q8_0` in the AVX2 build 35.5 GMAC/s.
+On 3072 real expert blocks of the imported product the AVX2 kernel stayed within 6.0e-8 of the terms' size of a
+double-precision reference (generic: 1.3e-7).
+
+Chat through the Engine, the imported 35B pack, Core Ultra X7 358H (16 threads, 31.5 GB RAM, no GPU backend),
+context 4096, four questions (CEP `models.load` and `/v1/chat/completions` on port 8011): with the generic kernel
+prompt processing 4.8 tokens/s and generation 2.4 to 2.8 tokens/s; with the AVX2 kernel prompt processing 21 to
+28 tokens/s and generation 10.7 to 12.0 tokens/s. The load of the 15.24 GB file took 2.7 s (mmap, warm cache).
+The four answers were right in both runs; their wording differed slightly, because the two kernels add their
+floats in a different order.
+
+**Pending:**
+
+| Item | Why it matters | Needs |
+|---|---|---|
+| A faster prompt path | prompt processing runs at 21 to 28 tokens/s; `vec_dot` decodes every weight block again for each column, and other types have multi-column kernels for this (`ggml_gemm_q8_0_4x4_q8_0`) | a `gemm`-style `pups_e` kernel and a hook in `ggml_compute_forward_mul_mat` |
+| Vulkan, Metal | both types are CPU only; a GPU plan copies those weights to the CPU | kernels for the two types, or a plan that keeps them on the CPU |
+| A second model with other levels | it fails the load by design | a step stored in the block if that is ever needed |
+
 ## MTP speculative decoding
 
 - **Status:** built and measured on CUDA (RTX 3050 Laptop 4 GB on Windows, L4 on Linux). Default
@@ -576,6 +638,10 @@ the compile. `CLUAIZ_LAZY_HOST_WEIGHTS=off` turns it off for every load.
   Records: runs [22](../../test/benchmarks/mtp.md),
   [23](../../test/benchmarks/mtp.md),
   [24](../../test/benchmarks/mtp.md#run-24).
+  On 2026-12-27 a Pack-of-Pups model with its MTP block merged (`cluaiz import --mtp`) drafted on CPU only (Core
+  Ultra X7 358H, 16 threads, AVX2 kernel): acceptance 31 to 50% of the guessed tokens, and the guard turned
+  guesses off in every answer it saw (9.8 to 10.0 tokens/s with guesses against 10.8 to 11.3 without). That MTP
+  block came from another finetune of the model.
 - **Files:** `native/speculative.rs` (Rust owner `MtpDrafter`), `ffi/speculative_bridge.cpp` (C ABI),
   `native/stream/prefill.rs` (prefill hook), `native/stream/decode.rs` (draft and check in the generation loop), `native/core.rs` (load),
   `native/sampler.rs` (`sample_token_at`).

@@ -28,6 +28,7 @@ What an [`engine` trigger](triggers.md#engine) or a [`wait`](steps/wait.md) with
 | --- | --- | --- |
 | `chat.finished` | A chat answer ended | `chat_id`, `model`, `stop` (`eos`, `limit`, `cancel`), `tokens` |
 | `model.downloaded` | A download finished | `model`, `category`, `bytes` |
+| `model.imported` | A Pack-of-Pups folder was imported into a GGUF model (CEP `models.import`) | `model`, `bytes` |
 | `model.load_started` | A chat model starts to load in a planned placement | `model`, `attempt`, `placement`, `n_gpu_layers`, `n_cpu_moe`, `n_ctx`, `vram_planned_gb`, `message` |
 | `model.load_step` | A load step: `step` is `weights` (`percent` read), `fallback` (`detail`), `context` or `warmup` | `model`, `attempt`, `step`, `percent`, `detail`, `message` |
 | `model.load_retry` | A placement did not load; a smaller one is tried (at most 3 loads) | `model`, `attempt`, placement fields, `detail`, `message` |

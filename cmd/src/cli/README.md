@@ -50,7 +50,7 @@ flowchart LR
 
 ## Interface
 - **Entry points** (called from `lib.rs`): `run::execute(RunArgs, verbose)`,
-  `pull::execute`, `list::execute`, `show::execute`, `rm::execute`, `status::execute`,
+  `pull::execute`, `import::execute(ImportArgs)`, `list::execute`, `show::execute`, `rm::execute`, `status::execute`,
   `bench::execute`, `config_cmd::execute`, `ingest::execute(path)`,
   `component::execute(type, ComponentCommand)`, `provider::execute`, `flow::execute`,
   `mcp_server::run`, `ps::execute`, `storage::handle_storage_command(StorageCli)`,
@@ -82,6 +82,12 @@ flowchart LR
   - **Logic:** The download flow shared by `pull` and `run`: `cluaiz_models::resolve` (shared
     with the API), what will be downloaded, the variant prompt, the `--all` file picker, then
     `ModelDownloader::install`. Ends with the command to run the model.
+- `import.rs`: `cluaiz import <pack folder> [--id <id>] [--mtp <file>] [--force]`: a Pack-of-Pups
+  folder (LoyalAI's ternary Qwen4-35B-A3B pack) becomes one GGUF in the model folder and is
+  registered, through `cluaiz_models::pups::import_to_vault` (the importer in
+  `engine/models/src/pups/`, the same one as CEP `models.import`). The spinner shows the bytes
+  written; Ctrl+C stops after the tensor being written and the partial file is removed. Ends with
+  the command to run the model.
 - `list.rs`, `show.rs`, `rm.rs`, `models.rs`: installed models from the registry; `show` reads
   the GGUF and prints the plan the model would get now (nothing is loaded; `-v` adds every key
   and the planner banner); `rm` deletes the folder and the registry entry; `models.rs` maps a

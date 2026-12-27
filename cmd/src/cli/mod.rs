@@ -6,6 +6,7 @@ pub mod component;
 pub mod component_config;
 pub mod config_cmd;
 pub mod automation;
+pub mod import;
 pub mod ingest;
 pub mod install;
 pub mod keys;

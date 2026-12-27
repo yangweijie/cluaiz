@@ -44,6 +44,18 @@ command and subcommand at once; `cluaiz help <command> all` lists one command's.
   (it needs a terminal).
 * API: CEP `models.download`, or `POST /api/pull` for Ollama clients.
 
+### `cluaiz import <pack folder>`
+* Converts a Pack-of-Pups folder (LoyalAI's ternary Qwen4-35B-A3B pack: `pack.json` and its
+  safetensors files) into one GGUF in `~/.cluaiz/models/chat/<id>/` and registers it. The expert
+  weights stay ternary, so the file is near the size of the pack.
+* `--id` names the model (`pups-qwen4-35b-a3b` by default). `--mtp <file>` merges the MTP block of
+  the model's MTP GGUF as the last block. `--force` replaces a model that has the id.
+* The import needs the size of the GGUF plus 2 GiB of free disk space. Ctrl+C stops it and removes
+  the partial file.
+* On a Windows laptop (Core Ultra X7, 16 threads) a debug build of the Engine imported the 35B pack
+  in 23 minutes and wrote a 16.37 GB file; the experts decode at about 8 MB/s unoptimized.
+* API: CEP `models.import`.
+
 ### `cluaiz list` (`ls`)
 * Installed models; `*` marks the default chat model.
 * API: CEP `models.list`; `GET /v1/models`, `GET /api/tags`.

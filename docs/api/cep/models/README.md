@@ -8,6 +8,7 @@
 | [`models.discard`](./models/models.discard.md) | write | sync | Deletes what a stopped models.download left (its `.part` and finished files), so the next download starts over; an installed model is never touched |
 | [`models.download`](./models/models.download.md) | write | task | Downloads and registers a model (catalog id, or Hugging Face owner/name[:QUANT]) as `cluaiz pull` does; the `:QUANT` variant, else the first |
 | [`models.embedding_room`](./models/models.embedding_room.md) | read | sync | Where each embedding model would run beside the chat model (GPU, CPU or no room) on today's free memory, and the one to recommend |
+| [`models.import`](./models/models.import.md) | write | task | Converts a Pack-of-Pups folder (LoyalAI's ternary Qwen4) into one GGUF model and registers it, as `cluaiz import` does. A task: its progress is the bytes written, its result the model's id, folder and file |
 | [`models.inspect`](./models/models.inspect.md) | read | sync | Raw GGUF metadata and tensor table of an installed model |
 | [`models.list`](./models/models.list.md) | read | sync | Installed registry entries, optionally filtered by category |
 | [`models.load`](./models/models.load.md) | write | task | Loads an installed GGUF model using the existing Engine host. A task: its progress is the share of the weights read, its events the load's steps (started with the plan, a llama.cpp fallback, context, warmup, a retry in a smaller placement, at most 3 loads) |

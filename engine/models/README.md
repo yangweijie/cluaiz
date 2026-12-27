@@ -38,7 +38,56 @@ graph TD
 | [`capabilities_tests.rs`](src/capabilities_tests.rs), [`test_fixtures.rs`](src/test_fixtures.rs) | Tests of capability detection, and minimal GGUF v3 fixtures for metadata tests (never compiled into the library or the CLI). |
 | [`capabilities.rs`](src/capabilities.rs) | Tri-state native input declarations, actual same-folder projector inventory and conservative pairing status. |
 | [`gguf.rs`](src/gguf.rs) | Model geometry from the GGUF header and the KV / weight byte math llama.cpp uses, with correct Sliding Window Attention (SWA) math: a sliding layer holds `min(n_ctx, window + ubatch)` cells. |
-| [`prober/gguf.rs`](src/prober/gguf.rs) | `file_type_name`: the quantization name of a GGUF `general.file_type` number, from the `LLAMA_FTYPE_*` enum in `llama.cpp/include/llama.h` (15 is Q4_K_M); removed or unknown numbers give none (unit test `file_type_numbers_become_llama_cpp_quantization_names`). Before this the registry saved the bare number, which the App showed as "Quantization 15". `GgufHeader::parameter_count`: the weights in a file, every tensor's element count summed (Ollama's count, `fs/gguf/metadata.go`; unit test `parameter_count_is_the_sum_of_tensor_elements`). `GgufHeader::token_count`: the length of `tokenizer.ggml.tokens`, the vocabulary size llama.cpp gives the model (`llama-vocab.cpp`, `id_to_token.resize(n_tokens)`); the API checks `logit_bias` ids against it before generating (unit test `test_unretained_vocab_strings_preserve_summary_and_reject_truncation`; 248,320 for Qwen3.5-0.8B Q4_K_M, read live on 2026-11-23). Both counts come from the same array, so they match by the code; a live comparison with `llama_vocab_n_tokens` was not made. Reads the header into `ModelGeometry`. Which layers slide comes from the file's `sliding_window_pattern` array; when the file has only `sliding_window`, llama.cpp's own period for the architecture is used (`default_swa_pattern`: 2 for gemma2 and gpt-oss, 6 for gemma3, 5 for gemma3n, 4 or 8 for others, as `load_swa_pattern` in llama.cpp's model files), and layers after the trunk (MTP heads) are full. A gguf-split set (`<prefix>-NNNNN-of-NNNNN.gguf`) is sized as a whole: `split_siblings` names the other files the way llama.cpp's `llama_split_path` does, and `geometry_from_header` adds their tensors and file sizes, because llama.cpp loads every file of the set. Before this only the opened file counted; Qwen4-35B-A3B keeps its 11.52 GB n-gram table (`per_layer_token_embd.weight`) alone in file 2, so the plan missed it (run 104). A missing part is an error, as it is in llama.cpp (unit test `split_siblings_are_the_other_files_of_the_set_in_their_own_spelling`). |
+| [`prober/gguf.rs`](src/prober/gguf.rs) | `file_type_name`: the quantization name of a GGUF `general.file_type` number, from the `LLAMA_FTYPE_*` enum in `llama.cpp/include/llama.h` (15 is Q4_K_M; 43 is `PUPS_E`, 2026-12-27); removed or unknown numbers give none (unit test `file_type_numbers_become_llama_cpp_quantization_names`). Before this the registry saved the bare number, which the App showed as "Quantization 15". `GgufHeader::parameter_count`: the weights in a file, every tensor's element count summed (Ollama's count, `fs/gguf/metadata.go`; unit test `parameter_count_is_the_sum_of_tensor_elements`). `GgufHeader::token_count`: the length of `tokenizer.ggml.tokens`, the vocabulary size llama.cpp gives the model (`llama-vocab.cpp`, `id_to_token.resize(n_tokens)`); the API checks `logit_bias` ids against it before generating (unit test `test_unretained_vocab_strings_preserve_summary_and_reject_truncation`; 248,320 for Qwen3.5-0.8B Q4_K_M, read live on 2026-11-23). Both counts come from the same array, so they match by the code; a live comparison with `llama_vocab_n_tokens` was not made. Reads the header into `ModelGeometry`. Which layers slide comes from the file's `sliding_window_pattern` array; when the file has only `sliding_window`, llama.cpp's own period for the architecture is used (`default_swa_pattern`: 2 for gemma2 and gpt-oss, 6 for gemma3, 5 for gemma3n, 4 or 8 for others, as `load_swa_pattern` in llama.cpp's model files), and layers after the trunk (MTP heads) are full. A gguf-split set (`<prefix>-NNNNN-of-NNNNN.gguf`) is sized as a whole: `split_siblings` names the other files the way llama.cpp's `llama_split_path` does, and `geometry_from_header` adds their tensors and file sizes, because llama.cpp loads every file of the set. Before this only the opened file counted; Qwen4-35B-A3B keeps its 11.52 GB n-gram table (`per_layer_token_embd.weight`) alone in file 2, so the plan missed it (run 104). A missing part is an error, as it is in llama.cpp (unit test `split_siblings_are_the_other_files_of_the_set_in_their_own_spelling`). |
+| [`pups/`](src/pups/) | The Pack-of-Pups importer: one pack folder becomes one `qwen4exp` GGUF (see [Pack-of-Pups importer](#pack-of-pups-importer-srcpups)). |
+
+## Pack-of-Pups importer (`src/pups/`)
+
+**What it does:** `import_pack` converts a Pack-of-Pups folder (LoyalAI's ternary format for Qwen4-35B-A3B:
+`pack.json`, the `experts-*.safetensors` files, `config.json` and the tokenizer files) into one GGUF v3 of
+architecture `qwen4exp`, in the layout the fork's own converter (`conversion/qwen4exp.py`) produces. The 922
+output tensors keep their type: the 80 expert tensors become the CPU type `PUPS_E` (44) and the lookup table
+`PUPS_L` (45) of the bundled llama.cpp, 406 stay Q8_0, the rest F32 or BF16. `import_to_vault` writes
+`<models>/chat/<id>/<id>.gguf` and registers the model. The entry points are `cluaiz import` and CEP
+`models.import`.
+
+**How it works:** `pack.rs` reads `pack.json` and the safetensors headers and checks the pack against its
+contract (shapes, the expert shards, the step table). `kv.rs` turns `config.json` into the `qwen4exp.*` keys.
+`mapping.rs` plans the 922 tensors with the fork converter's renames, merges and row reorders, and streams the
+bytes of each (`decode.rs` packs ternary rows into `pups_e` blocks with the signs folded into the trits, Q8_0
+groups stay as they are, native tensors are converted or copied). `tokenizer.rs` writes the vocabulary, the
+merges, the token types and the chat template. `mtp.rs` reads the 30 tensors of an MTP GGUF and appends them as
+block 40. `gguf_write.rs` is the GGUF writer. Nothing is held in memory whole.
+
+**Decisions and why:**
+
+| Decision | Why | Alternative not taken |
+|---|---|---|
+| The same tensors as the fork's converter, in the same order | the loader is the fork; a plan that differs from its converter is a bug | a layout of our own |
+| The experts stay ternary | 32.2 B expert weights are 8.8 GB as `pups_e` and 34 GB as Q8_0 | requantize to Q8_0 |
+| The pack's signs are folded into the trits | one decode path in the engine | a second sign tensor |
+| A flat `.q` header is accepted | the published pack stores `.q` flat (one value per byte); the logical shape is in `pack.json` only | require logical shapes in the headers |
+| Token type by the fork's rule | the fork's converter marks a `<|...|>`-shaped token CONTROL even when `special` is false | trust `special` alone |
+| The chat template with LF | the pack's template file has CRLF line ends, the upstream file LF | keep CRLF |
+| MTP tensors are copied byte for byte | they are the fork's types already (Q4_0, Q6_K, BF16, F32) | dequantize and requantize |
+| Typed root causes `ModelExists` and `Cancelled` | CEP maps them to `model_exists` and `cancelled` | match on message text |
+| The plan is pinned: 922 tensors, 406 Q8_0, 435 native, 80 experts, 1 lookup | the real pack is the only pack there is | counts alone |
+
+**Measured** (2026-12-27, Windows 11, Core Ultra X7 358H, `cargo build -p cmd`, a debug build): on the real
+pack the importer plans 922 tensors whose names equal the fork converter's `TensorNameMap` for 41 blocks (a
+script compare), the tokenizer keys, the merges and the token types equal those of an MTP GGUF made by the
+fork's converter, and the import wrote `pups-qwen4-35b-a3b.gguf`: 922 tensors, 16,374,053,216 bytes, in 1382 s.
+The ternary experts decode at about 8 MB/s in a debug build; an optimized build was not measured. The header
+check (tensor table, the 80 rotation weights, every `qwen4exp.*` key) passed, and every row of every tensor was
+compared with an independent decode of the pack: 0 differences (experts 31,457,280 rows, lookup 160,003,584
+rows, Q8_0 1,863,168 rows, native 266,686 rows). The Engine loaded the file as a CPU placement (weights 15.24 GB
+in RAM, context 4096) and answered four questions; the chat speed is in
+[`engine/llama/README.md`](../llama/README.md#pack-of-pups-ternary-types-llamacpp-fork).
+
+A second import with `--mtp` (the user's `mtp-Qwen4-35B-A3B-Q4_0.gguf`) wrote 952 tensors and 16,860,847,392
+bytes in 1166 s; its header has `block_count` 41 and `nextn_predict_layers` 1, and the 30 `blk.40.*` tensors are
+byte for byte the ones of the MTP file (486,792,192 bytes compared with SHA-256). The sampled parity check passes
+for it too.
 
 ## Native package capability contract
 
@@ -126,6 +175,12 @@ flowchart LR
 `cargo test -p cluaiz-models` on 2026-11-21 (Windows 11): 50 passed, 8 ignored (the ignored ones need the network, a
 Hugging Face file or an installed model). Integration files: `download_preview.rs`,
 `media_capabilities.rs`, `package_install.rs`, `real_geometry.rs`, `registry_resolution.rs`.
+
+On 2026-12-27 (Windows 11, `--no-default-features`): 80 passed, 2 ignored in the library, 28 of them in
+`pups/` on synthetic packs and GGUF files (the ternary blocks, the row reorders and merges, the metadata,
+the token types, the MTP block read, the cancel flag). The real pack is reached by the ignored
+`dump_plan_for_a_real_pack` (`CLUAIZ_PUPS_PACK_DIR`), which plans it and writes the plan to compare with the
+fork's converter.
 
 ## Decisions
 | Decision | Why | Alternative not taken |

@@ -12,7 +12,7 @@ The full references are [docs/cmd/commands_reference.md](../docs/cmd/commands_re
 | Commands | What they do |
 |---|---|
 | `agent`, `run` | Coding agent in the current folder; chat with a model or answer one prompt |
-| `pull`, `list`, `show`, `rm`, `model`, `ps` | Download, list, inspect and remove models; choose the defaults; see what the server has loaded |
+| `pull`, `import`, `list`, `show`, `rm`, `model`, `ps` | Download or import, list, inspect and remove models; choose the defaults; see what the server has loaded |
 | `serve`, `mcp-server`, `token`, `permission` | HTTP server, MCP over stdio, API tokens, `permission.json` |
 | `provider` | Model providers in `providers.json` |
 | `status`, `calibrate`, `bench` | The hardware the planner sees, a new hardware scan, speed measurements |

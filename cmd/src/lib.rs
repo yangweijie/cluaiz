@@ -62,6 +62,8 @@ enum CliCommand {
         /// A catalogue id, or a Hugging Face repository owner/name, optionally with :QUANT
         model_id: String,
     },
+    /// Convert a Pack-of-Pups folder (LoyalAI's ternary Qwen4) into one GGUF model and register it
+    Import(cli::import::ImportArgs),
     /// Remove a model from the local vault.
     #[command(alias = "remove", alias = "delete")]
     Rm {
@@ -437,6 +439,7 @@ pub async fn run(extensions: impl FnOnce() -> Result<Vec<Arc<dyn Extension>>, St
         Some(CliCommand::Run(_)) => Some("run"),
         Some(CliCommand::Show(_)) => Some("show"),
         Some(CliCommand::Pull { .. }) => Some("pull"),
+        Some(CliCommand::Import(_)) => Some("import"),
         Some(CliCommand::Bench(_)) => Some("bench"),
         Some(CliCommand::Status) => Some("status"),
         Some(CliCommand::Calibrate) => Some("calibrate"),
@@ -493,6 +496,11 @@ pub async fn run(extensions: impl FnOnce() -> Result<Vec<Arc<dyn Extension>>, St
             if let Err(e) = crate::cli::pull::execute(&model_id).await {
                 eprintln!("\n  {} [Cluaiz] Pull Error: {}\n", "❌".red(), e);
                 std::process::exit(1);
+            }
+        }
+        CliCommand::Import(args) => {
+            if let Err(e) = cli::import::execute(args).await {
+                fail("import", e);
             }
         }
         CliCommand::Restore { file } => {
@@ -722,5 +730,30 @@ mod tests {
     #[test]
     fn mcp_add_without_url_fails() {
         assert!(Cli::try_parse_from(["cluaiz", "mcp", "add", "gh"]).is_err());
+    }
+
+    #[test]
+    fn import_takes_a_folder_an_id_and_an_optional_mtp_file() {
+        let cli = Cli::try_parse_from([
+            "cluaiz", "import", "packs/pups", "--id", "pups-small", "--mtp", "mtp.gguf", "--force",
+        ])
+        .expect("import should parse");
+        match cli.command {
+            Some(CliCommand::Import(cli::import::ImportArgs { pack_dir, id, mtp, force })) => {
+                assert_eq!(pack_dir, "packs/pups");
+                assert_eq!(id, "pups-small");
+                assert_eq!(mtp.as_deref(), Some("mtp.gguf"));
+                assert!(force);
+            }
+            _ => panic!("expected `import`"),
+        }
+        // the id has a default, the other options are optional
+        let Cli { command: Some(CliCommand::Import(args)), .. } =
+            Cli::try_parse_from(["cluaiz", "import", "pack"]).expect("a folder is enough")
+        else {
+            panic!("expected `import`");
+        };
+        assert_eq!(args.id, "pups-qwen4-35b-a3b");
+        assert!(args.mtp.is_none() && !args.force);
     }
 }

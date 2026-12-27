@@ -1117,6 +1117,11 @@
             "file_path": "docs/api/cep/models/models/models.embedding_room.md"
           },
           {
+            "slug": "cep-models-import",
+            "title": "models.import",
+            "file_path": "docs/api/cep/models/models/models.import.md"
+          },
+          {
             "slug": "cep-models-inspect",
             "title": "models.inspect",
             "file_path": "docs/api/cep/models/models/models.inspect.md"

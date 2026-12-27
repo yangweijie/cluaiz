@@ -602,7 +602,15 @@ pub fn gpu_offload_available() -> bool {
 }
 
 /// `GGML_TYPE_COUNT` of the bundled ggml (`ggml/include/ggml.h`): tensor types are numbered below it
-const GGML_TYPE_COUNT: i32 = 44;
+const GGML_TYPE_COUNT: i32 = 46;
+
+// The bundled header's value, written by `build.rs`: a Rust mirror that drifts from the fork would
+// read past the end of ggml's `type_traits` at run time (release builds compile out its assert).
+include!(concat!(env!("OUT_DIR"), "/cluaiz_ggml_type_count.rs"));
+const _: () = assert!(
+    GGML_TYPE_COUNT == CLUAIZ_GGML_TYPE_COUNT_FROM_HEADER,
+    "GGML_TYPE_COUNT in engine/llama/src/native/core.rs differs from the fork's ggml.h: move the llama.cpp submodule pointer and engine/llama/llama-revision.txt in the same change"
+);
 
 /// The tensor types this build of llama.cpp can read (lower case: `q4_k`, `tq1_0`, `mxfp4`, …),
 /// from ggml's own table. A GGUF with a type not in it cannot be loaded.

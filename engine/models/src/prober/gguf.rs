@@ -79,6 +79,7 @@ pub fn file_type_name(file_type: u32) -> Option<&'static str> {
         40 => "Q1_0",
         41 => "Q2_0",
         42 => "F8_E4M3",
+        43 => "PUPS_E",
         _ => return None,
     })
 }
@@ -794,6 +795,7 @@ mod tests {
         assert_eq!(file_type_name(15), Some("Q4_K_M"));
         assert_eq!(file_type_name(7), Some("Q8_0"));
         assert_eq!(file_type_name(32), Some("BF16"));
+        assert_eq!(file_type_name(43), Some("PUPS_E"));
         // removed from llama.cpp (Q4_2) and undefined numbers are unknown, not guessed
         assert_eq!(file_type_name(5), None);
         assert_eq!(file_type_name(1024), None);

@@ -238,6 +238,34 @@ struct DownloadParams {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct ImportParams {
+    /// The Pack-of-Pups folder: `pack.json`, its safetensors files, `config.json` and the tokenizer files
+    path: String,
+    /// The id the model gets (`pups-qwen4-35b-a3b` when absent)
+    #[serde(default)]
+    id: Option<String>,
+    /// An MTP GGUF of this model: its MTP block is merged in as the last block
+    #[serde(default)]
+    mtp: Option<String>,
+    /// Replace the model that has this id
+    #[serde(default)]
+    overwrite: bool,
+}
+
+/// The task's failure of `models.import`: the two states a caller tells apart are typed in the importer
+fn import_error(error: anyhow::Error) -> CepError {
+    if error.downcast_ref::<cluaiz_models::pups::Cancelled>().is_some() {
+        return CepError::cancelled();
+    }
+    let text = format!("{error:#}");
+    if error.downcast_ref::<cluaiz_models::pups::ModelExists>().is_some() {
+        return CepError::conflict("model_exists", text);
+    }
+    CepError::unavailable("model_import_failed", text)
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct InspectParams {
     /// An installed model id (from `models.list`)
     model: String,
@@ -485,6 +513,77 @@ pub fn register(registry: &mut Registry<CallCtx>) {
                 })?;
                 cluaiz_cep::events::publish("model.downloaded", json!({ "model": model }));
                 Ok(pulled)
+            })
+        },
+    );
+    registry.add(
+        "models.import",
+        Meta::new(
+            Scope::Write,
+            "Converts a Pack-of-Pups folder (LoyalAI's ternary Qwen4) into one GGUF model and registers it, as `cluaiz import` does. A task: its progress is the bytes written, its result the model's id, folder and file",
+        )
+        .task()
+        .idempotent(false)
+        .error(-32602, "invalid_params", "`path` or `mtp` is empty, or `id` holds `/`, `\\` or `:`")
+        .error(-32002, "forbidden", "`path` or `mtp` is outside the caller's roots (`data.needs: \"roots\"`)")
+        .error(-32005, "model_exists", "A model with this id is installed already (from the task's result; `overwrite: true` replaces it)")
+        .error(-32008, "cancelled", "`tasks.cancel` stopped the import and its partial file was removed (from the task's result)")
+        .error(-32010, "model_import_failed", "The folder is not a complete pack, the MTP file does not match the model, the disk is short, or a file could not be written (from the task's result)")
+        .example(
+            json!({"path": "models/pack-of-pups", "mtp": "models/mtp-Qwen4-35B-A3B-Q4_0.gguf"}),
+            json!({"task": {"task_id": "t_9a1c…", "method": "models.import", "status": "working"}}),
+        ),
+        |ctx: CallCtx, call: Call, params: ImportParams| async move {
+            let workspace = ctx.state.current_workspace_dir.read().await.clone();
+            let pack_dir = roots::resolve(&params.path, &workspace, false)?;
+            call.check_path(&pack_dir)?;
+            let mtp = match params.mtp.as_deref().map(str::trim).filter(|mtp| !mtp.is_empty()) {
+                Some(mtp) => {
+                    let mtp = roots::resolve(mtp, &workspace, false)?;
+                    call.check_path(&mtp)?;
+                    Some(mtp)
+                }
+                None => None,
+            };
+            // An absent or empty id is the default; any other id is a folder name
+            let id = match params.id.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
+                None => cluaiz_models::pups::DEFAULT_IMPORT_ID.to_string(),
+                Some(id) if cluaiz_models::pups::valid_id(id) => id.to_string(),
+                Some(_) => {
+                    return Err(roots::invalid("id", "A model id is a folder name: it holds no `/`, `\\` or `:`"));
+                }
+            };
+            call.start_task(move |task| async move {
+                let cancel = task.cancel_flag();
+                let updates = task.clone();
+                // Bytes written are the task's progress
+                let progress = move |done: u64, total: u64| {
+                    updates.progress(Progress { done, total: Some(total), unit: Some("bytes".into()), message: None });
+                };
+                let overwrite = params.overwrite;
+                let imported = worker(move || {
+                    cluaiz_models::pups::import_to_vault(
+                        pack_dir,
+                        &id,
+                        mtp,
+                        overwrite,
+                        Some(cancel),
+                        Some(Box::new(progress)),
+                    )
+                    .map_err(import_error)
+                })
+                .await?;
+                cluaiz_cep::events::publish("model.imported", json!({ "model": imported.model_id, "bytes": imported.report.total_bytes }));
+                let report = imported.report;
+                let dir = report.gguf_path.parent().map(roots::display).unwrap_or_default();
+                Ok(json!({
+                    "model": imported.model_id,
+                    "dir": dir,
+                    "file": roots::display(&report.gguf_path),
+                    "tensors": report.tensor_count,
+                    "bytes": report.total_bytes,
+                    "elapsed_ms": (report.elapsed_secs * 1000.0) as u64,
+                }))
             })
         },
     );

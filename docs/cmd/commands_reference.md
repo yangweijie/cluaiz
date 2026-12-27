@@ -47,6 +47,7 @@ cat task.txt | cluaiz agent --yes
 | Command | Description |
 |---------|-------------|
 | `cluaiz pull <model-id>` | Download and register a model (no questions when `CLUAIZ_NONINTERACTIVE` is set or stdin is not a terminal) |
+| `cluaiz import <pack folder>` | Convert a Pack-of-Pups folder (LoyalAI's ternary Qwen4) into one GGUF model and register it; `--id`, `--mtp <file>` merges the model's MTP block, `--force` replaces |
 | `cluaiz list` (`ls`) | Installed models; `*` = default chat model |
 | `cluaiz show <model-id>` | GGUF details and the plan the model would get on this machine |
 | `cluaiz rm <model-id>` | Delete a model and its registry entry |

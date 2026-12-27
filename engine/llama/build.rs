@@ -48,6 +48,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    write_ggml_type_count(&llama_path, Path::new(&out_dir))?;
     generate_mtmd_bindings(&llama_path, Path::new(&out_dir))?;
 
     // ═══════════════════════════════════════════════════════════════
@@ -208,6 +209,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/ffi/memory_bridge.cpp");
     println!("cargo:rerun-if-changed=src/ffi/speculative_bridge.cpp");
     let mut bridge = cc::Build::new();
+    if bridge.get_compiler().is_like_msvc() {
+        // The fork's sources are UTF-8 (common/jinja/utils.h); MSVC would read them in the system code page
+        // and stop at a newline inside a string literal. Its own CMake build passes the same flag
+        bridge.flag("/utf-8");
+    }
     if dynamic_backends {
         // The bridge calls into the llama / ggml libraries, not into copies linked beside it
         bridge.define("LLAMA_SHARED", None).define("GGML_SHARED", None);
@@ -309,6 +315,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("cargo:warning=🧿 [Llama-Engine] Industrial CMake Build Complete.");
+    Ok(())
+}
+
+/// Write the bundled header's `GGML_TYPE_COUNT` to OUT_DIR, where `src/native/core.rs` compares it
+/// with its own constant at compile time. A stale Rust mirror would read past the end of ggml's
+/// `type_traits` at run time, because release builds compile out ggml's assert.
+fn write_ggml_type_count(source: &Path, output: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let header = source.join("ggml/include/ggml.h");
+    println!("cargo:rerun-if-changed={}", header.display());
+    let text = std::fs::read_to_string(&header)
+        .map_err(|e| format!("cannot read {}: {}", header.display(), e))?;
+    let mut count = None;
+    for line in text.lines() {
+        let code = line.split("//").next().unwrap_or_default().trim();
+        let Some(rest) = code.strip_prefix("GGML_TYPE_COUNT") else { continue };
+        let Some(value) = rest.trim_start().strip_prefix('=') else { continue };
+        let digits: String = value.trim_start().chars().take_while(|c: &char| c.is_ascii_digit()).collect();
+        if !digits.is_empty() {
+            count = Some(digits);
+            break;
+        }
+    }
+    let count = count.ok_or_else(|| format!("GGML_TYPE_COUNT not found in {}", header.display()))?;
+    std::fs::write(
+        output.join("cluaiz_ggml_type_count.rs"),
+        format!("pub const CLUAIZ_GGML_TYPE_COUNT_FROM_HEADER: i32 = {count};\n"),
+    )?;
     Ok(())
 }
 
