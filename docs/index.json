@@ -952,6 +952,13 @@
   "metadata": true
  },
  {
+  "title": "models.import",
+  "description": "Converts a Pack-of-Pups folder (LoyalAI's ternary Qwen4) into one GGUF model and registers it, as cluaiz import does. A task: its progress is the bytes written, its result the model's id, folder and...",
+  "kind": "docs",
+  "path": "docs/api/cep/models/models/models.import.md",
+  "metadata": true
+ },
+ {
   "title": "models.inspect",
   "description": "Raw GGUF metadata and tensor table of an installed model",
   "kind": "docs",

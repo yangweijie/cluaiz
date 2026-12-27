@@ -620,6 +620,18 @@ prompt processing 4.8 tokens/s and generation 2.4 to 2.8 tokens/s; with the AVX2
 The four answers were right in both runs; their wording differed slightly, because the two kernels add their
 floats in a different order.
 
+**Vulkan build** (2026-12-27, `cargo build -p cmd --no-default-features --features vulkan`, Vulkan SDK 1.4.350,
+the same laptop): the `vulkan` feature of `llama-engine` sets `GGML_VULKAN=ON` and the Engine loads
+`ggml-vulkan.dll` from its own folder; no code change was needed. The backend lists the iGPU (shared memory,
+27.42 GB) and its `supports_op` refuses `pups_e` and `pups_l`, so the loader keeps the 80 expert tensors and the
+lookup table in the CPU buffer (VRAM taken 3.26 GB of the 11.26 GB planned). The four questions at context 4096,
+MTP off in both runs: prompt 22.2 / 34.6 / 32.1 / 34.4 tokens/s and generation 8.7 / 10.1 / 10.8 / 10.7 with
+Vulkan, against 26.2 / 31.9 / 26.6 / 34.8 and 10.2 / 11.9 / 12.1 / 11.8 CPU-only. Prompt processing is about the
+same and generation is about 12% slower: the expert work stays on the CPU and the iGPU shares memory with it. The
+planner also does not know that the ternary weights cannot leave the CPU (it planned 11.26 GB on the GPU and put
+4.68 GB in RAM), so the first answer reads the experts from the page cache. For this model the CPU-only build
+stays the better choice.
+
 **Pending:**
 
 | Item | Why it matters | Needs |
