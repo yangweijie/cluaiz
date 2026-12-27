@@ -282,7 +282,7 @@ impl NativeLlama {
         }
         let draft_nextn_model = if draft_model_ptr.is_null() { model_ptr } else { draft_model_ptr };
         let n_layer_nextn = unsafe { llama_cpp::llama_model_n_layer_nextn(draft_nextn_model) };
-        let mtp_draft_max = crate::native::speculative::draft_max();
+        let mtp_draft_max = crate::native::speculative::draft_max_for(model_ptr);
         let mtp_wanted = mtp_requested && n_layer_nextn > 0;
         if mtp_requested && n_layer_nextn <= 0 {
             info!(

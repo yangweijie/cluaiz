@@ -56,15 +56,44 @@ fn parse_override(value: &str) -> Option<bool> {
     }
 }
 
-/// How many tokens one draft may hold (`CLUAIZ_MTP_DRAFT`, else llama-server's 3)
+/// How many tokens one draft may hold (`CLUAIZ_MTP_N_MAX`, else `CLUAIZ_MTP_DRAFT` when it holds
+/// a number, else llama-server's 3). `CLUAIZ_MTP_DRAFT` is also used as a draft model path, so the
+/// separate name avoids the collision when a path is given.
 pub fn draft_max() -> i32 {
-    std::env::var("CLUAIZ_MTP_DRAFT").ok().and_then(|v| v.trim().parse().ok()).filter(|n| (1..=16).contains(n)).unwrap_or(DEFAULT_DRAFT_MAX)
+    let parse = |v: String| v.trim().parse::<i32>().ok().filter(|n| (1..=16).contains(n));
+    std::env::var("CLUAIZ_MTP_N_MAX").ok().and_then(parse)
+        .or_else(|| std::env::var("CLUAIZ_MTP_DRAFT").ok().and_then(parse))
+        .unwrap_or(DEFAULT_DRAFT_MAX)
 }
 
 /// The drafter's least probability for a guess (`CLUAIZ_MTP_PMIN`, 0..1); llama.cpp's default 0
 /// drafts `draft_max` tokens whatever the drafter's confidence
 pub fn p_min() -> f32 {
     std::env::var("CLUAIZ_MTP_PMIN").ok().and_then(|v| v.trim().parse().ok()).filter(|p: &f32| (0.0..1.0).contains(p)).unwrap_or(0.0)
+}
+
+/// Draft length for a loaded model. `CLUAIZ_MTP_N_MAX` wins; otherwise `qwen4exp` (Pack-of-Pups)
+/// defaults to one step, because its MTP head is trained for one token: measured acceptance on the
+/// companion Q4_K `mtp.gguf` was 82.1% at draft 1 (1.14-1.39x speed) versus 63.4% at draft 3
+/// (0.95-1.81x, slower than plain on chat). Other models keep `DEFAULT_DRAFT_MAX`.
+/// `llama_model_desc` starts with the architecture name, so `qwen4exp` identifies this model.
+pub fn draft_max_for(model: *mut c_void) -> i32 {
+    if let Ok(raw) = std::env::var("CLUAIZ_MTP_N_MAX") {
+        if let Some(n) = raw.trim().parse::<i32>().ok().filter(|n| (1..=16).contains(n)) {
+            return n;
+        }
+    }
+    if !model.is_null() {
+        let mut buf = [0 as c_char; 256];
+        let n = unsafe { crate::ffi::llama_cpp::llama_model_desc(model, buf.as_mut_ptr(), buf.len()) };
+        if n > 0 {
+            let desc = unsafe { CStr::from_ptr(buf.as_ptr()) }.to_string_lossy();
+            if desc.starts_with("qwen4exp") {
+                return 1;
+            }
+        }
+    }
+    draft_max()
 }
 
 /// llama.cpp's MTP drafter over a loaded model and its context. Freed before the context. Used only

@@ -86,33 +86,53 @@ pub fn read_mtp(path: &Path, spec: &ModelSpec) -> Result<MtpMerge> {
         .architecture
         .as_deref()
         .with_context(|| format!("{shown}: general.architecture is missing"))?;
-    if architecture != crate::pups::kv::GGUF_ARCHITECTURE {
-        bail!("{shown}: general.architecture {architecture:?} is not {:?}", crate::pups::kv::GGUF_ARCHITECTURE);
-    }
-    let layers = spec.n_layer();
-    let check = |key: &str, want: u64| -> Result<()> {
-        let want = u32::try_from(want).with_context(|| format!("{key} does not fit the model"))?;
-        match header.values.get(key) {
-            Some(value) if *value == want => Ok(()),
-            Some(value) => bail!("{shown}: {key} is {value}, but the model has {want}"),
-            None => bail!("{shown}: {key} is missing"),
-        }
+    // Two companion MTP files exist for this model:
+    // - qwen4exp: a full MTP GGUF with 32 tensors and 53 metadata keys;
+    // - qwen3next: the standalone 30-tensor `mtp.gguf` with 4 metadata keys, whose bytes are
+    //   verbatim from the q4idx base. It has no qwen4exp geometry keys, so the tensor table below
+    //   is checked against `spec` instead.
+    let compact = match architecture {
+        "qwen4exp" => false,
+        "qwen3next" => true,
+        other => bail!("{shown}: general.architecture {other:?} is not qwen4exp or qwen3next"),
     };
-    check("qwen4exp.block_count", spec.n_layer() as u64 + 1)?;
-    check("qwen4exp.nextn_predict_layers", 1)?;
-    check("qwen4exp.embedding_length", spec.n_embd)?;
-    check("qwen4exp.attention.head_count", spec.n_head)?;
-    check("qwen4exp.attention.head_count_kv", spec.n_kv_head)?;
-    check("qwen4exp.attention.key_length", spec.head_dim)?;
-    check("qwen4exp.expert_count", spec.n_expert)?;
-    check("qwen4exp.expert_feed_forward_length", spec.n_ff_exp)?;
-    check("qwen4exp.hyper_connection.count", spec.hc)?;
-    check("qwen4exp.hyper_connection.low_rank", spec.hc_low_rank)?;
-    check("qwen4exp.attention.indexer.head_count", spec.indexer_n_head)?;
-    check("qwen4exp.attention.indexer.key_length", spec.indexer_head_dim)?;
+    let layers = spec.n_layer();
+    if !compact {
+        let check = |key: &str, want: u64| -> Result<()> {
+            let want = u32::try_from(want).with_context(|| format!("{key} does not fit the model"))?;
+            match header.values.get(key) {
+                Some(value) if *value == want => Ok(()),
+                Some(value) => bail!("{shown}: {key} is {value}, but the model has {want}"),
+                None => bail!("{shown}: {key} is missing"),
+            }
+        };
+        check("qwen4exp.block_count", spec.n_layer() as u64 + 1)?;
+        check("qwen4exp.nextn_predict_layers", 1)?;
+        check("qwen4exp.embedding_length", spec.n_embd)?;
+        check("qwen4exp.attention.head_count", spec.n_head)?;
+        check("qwen4exp.attention.head_count_kv", spec.n_kv_head)?;
+        check("qwen4exp.attention.key_length", spec.head_dim)?;
+        check("qwen4exp.expert_count", spec.n_expert)?;
+        check("qwen4exp.expert_feed_forward_length", spec.n_ff_exp)?;
+        check("qwen4exp.hyper_connection.count", spec.hc)?;
+        check("qwen4exp.hyper_connection.low_rank", spec.hc_low_rank)?;
+        check("qwen4exp.attention.indexer.head_count", spec.indexer_n_head)?;
+        check("qwen4exp.attention.indexer.key_length", spec.indexer_head_dim)?;
+    }
 
     let prefix = format!("blk.{layers}.");
     let expected = expected_tensors(spec);
+    let normalize = |dims: &[u64]| -> Vec<u64> {
+        let mut dims = dims.to_vec();
+        while dims.len() > 1 && dims.last() == Some(&1) {
+            dims.pop();
+        }
+        dims
+    };
+    let expected: Vec<(&'static str, Vec<u64>, Option<u32>)> = expected
+        .into_iter()
+        .map(|(suffix, dims, required)| (suffix, normalize(&dims), required))
+        .collect();
     let by_name: HashMap<&str, (&[u64], Option<u32>)> = expected
         .iter()
         .map(|(suffix, dims, required)| (*suffix, (dims.as_slice(), *required)))
@@ -139,7 +159,13 @@ pub fn read_mtp(path: &Path, spec: &ModelSpec) -> Result<MtpMerge> {
             bail!("{shown}: tensor {} has a ternary type; MTP weights are dense", tensor.name);
         }
         // An unknown type fails here; the known ones are the standard ggml blocks.
-        let size = tensor_size(&tensor.dims, tensor.ggml_type)
+        // The standalone `mtp.gguf` pads every tensor to 4-D with trailing 1s; drop them so the
+        // dimensions match the model geometry (the byte size is unchanged).
+        let mut actual_dims = tensor.dims.clone();
+        while actual_dims.len() > 1 && actual_dims.last() == Some(&1) {
+            actual_dims.pop();
+        }
+        let size = tensor_size(&actual_dims, tensor.ggml_type)
             .with_context(|| format!("{shown}: tensor {}", tensor.name))?;
         if let Some(required) = required {
             if tensor.ggml_type != required {
@@ -150,16 +176,16 @@ pub fn read_mtp(path: &Path, spec: &ModelSpec) -> Result<MtpMerge> {
                 );
             }
         }
-        if tensor.dims != dims {
+        if actual_dims != dims {
             bail!(
                 "{shown}: tensor {} has shape {:?}, expected {dims:?}",
                 tensor.name,
-                tensor.dims
+                actual_dims
             );
         }
         plans.push(TensorPlan {
             name: tensor.name.clone(),
-            dims: tensor.dims.clone(),
+            dims: actual_dims,
             ggml_type: tensor.ggml_type,
             source: TensorSource::MtpCopy {
                 path: path.to_path_buf(),
@@ -443,6 +469,34 @@ mod tests {
         assert_eq!(by_name("blk.2.indexer.q_proj.weight").ggml_type, GGML_TYPE_BF16);
         assert_eq!(by_name("blk.2.nextn.eh_proj.weight").dims, vec![1024, 512]);
         assert_eq!(by_name("blk.2.hc_attn_down_inject.weight").dims, vec![2048, 260]);
+    }
+
+    #[test]
+    fn the_compact_qwen3next_mtp_file_is_read_with_padded_dims() {
+        let spec = mini_spec();
+        let mtp = synthetic_mtp(&spec, |meta, tensors| {
+            *meta = Meta::new();
+            meta.push("general.architecture", GgufValue::String("qwen3next".into())).unwrap();
+            meta.push("general.alignment", GgufValue::U32(32)).unwrap();
+            meta.push("qwen3next.nextn_predict_layers", GgufValue::U32(1)).unwrap();
+            meta.push("qwen3next.block_count", GgufValue::U32((spec.n_layer() + 1) as u32)).unwrap();
+            tensors.retain(|(t, _)| t.name != "token_embd.weight" && t.name != "output.weight");
+            for (t, _) in tensors.iter_mut() {
+                while t.dims.len() < 4 {
+                    t.dims.push(1);
+                }
+            }
+        });
+        let merge = read_mtp(&mtp.path, &spec).unwrap();
+        assert_eq!(merge.plans.len(), MERGED_TENSORS);
+        let pack = Pack::open(mini_pack().dir.path()).unwrap();
+        for plan in &merge.plans {
+            let mut out = Vec::new();
+            assert_eq!(write_tensor_data(&pack, &spec, plan, &mut out).unwrap(), plan.size().unwrap());
+            assert_eq!(out, mtp.blobs[&plan.name], "{}", plan.name);
+        }
+        let enorm = merge.plans.iter().find(|p| p.name == "blk.2.nextn.enorm.weight").unwrap();
+        assert_eq!(enorm.dims, vec![spec.n_embd]);
     }
 
     #[test]
