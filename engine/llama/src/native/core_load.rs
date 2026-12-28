@@ -282,11 +282,12 @@ impl NativeLlama {
         }
         let draft_nextn_model = if draft_model_ptr.is_null() { model_ptr } else { draft_model_ptr };
         let n_layer_nextn = unsafe { llama_cpp::llama_model_n_layer_nextn(draft_nextn_model) };
+        let dflash_variant = unsafe { llama_cpp::llama_model_dflash_variant(draft_nextn_model) };
         let mtp_draft_max = crate::native::speculative::draft_max_for(model_ptr);
-        let mtp_wanted = mtp_requested && n_layer_nextn > 0;
-        if mtp_requested && n_layer_nextn <= 0 {
+        let mtp_wanted = mtp_requested && (n_layer_nextn > 0 || dflash_variant != 0);
+        if mtp_requested && !mtp_wanted {
             info!(
-                "🔮 [MTP] MTP asked for, but {} has no multi-token-prediction layers: decoding without it",
+                "🔮 [MTP] MTP asked for, but {} has neither NextN nor DFlash draft layers: decoding without it",
                 if draft_model_ptr.is_null() { "this model" } else { "the draft model" }
             );
         }
@@ -357,12 +358,19 @@ impl NativeLlama {
         if mtp_wanted {
             match crate::native::speculative::MtpDrafter::new(model_ptr, draft_model_ptr, ctx_ptr, mtp_draft_max) {
                 Ok(drafter) => {
-                    info!(
-                        "🔮 [MTP] Drafting up to {} tokens per step with the {} {} NextN layer(s)",
-                        drafter.n_max(),
-                        if draft_model_ptr.is_null() { "model's" } else { "draft model's" },
-                        n_layer_nextn
-                    );
+                    if dflash_variant != 0 && n_layer_nextn <= 0 {
+                        info!(
+                            "🔮 [MTP] Drafting up to {} tokens per step with the DFlash draft model (variant {})",
+                            drafter.n_max(), dflash_variant
+                        );
+                    } else {
+                        info!(
+                            "🔮 [MTP] Drafting up to {} tokens per step with the {} {} NextN layer(s)",
+                            drafter.n_max(),
+                            if draft_model_ptr.is_null() { "model's" } else { "draft model's" },
+                            n_layer_nextn
+                        );
+                    }
                     llama.mtp = Some(drafter);
                 }
                 Err(reason) => warn!("🔮 [MTP] Not used: {reason}"),

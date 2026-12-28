@@ -75,7 +75,7 @@ graph TD
 | [`native/tokenizer.rs`](src/native/tokenizer.rs) | One native tokenizer (`VocabHandle`) for chat and embedding contexts. |
 | [`native/media_tests.rs`](src/native/media_tests.rs) | Tests of the media owners. |
 | [`ffi/chat.rs`](src/ffi/chat.rs) | Narrow C ABI to `chat_bridge.cpp` for native tool calls: llama.cpp's common chat layer renders tools in the model's own format (`ChatTools::apply`), gives the lazy tool-call grammar, parses the output (`ChatParser::parse`, partial too, with the token of each generated piece: `TokenSpans`, filled in `native/stream/output.rs`; llama.cpp b13004 matches a template's special tokens such as Qwen3.5's `<tool_call>` by token id, so text alone gave 0 calls, run 109: Qwen3.5-0.8B and 2B-MTP tool calls 0 / 5 before, 5 / 5 after; the generation prompt is tokenized with the model's vocabulary for the same reason) and turns a JSON schema into a grammar (`json_schema_grammar`). `json_or_call_spec` builds the opt-in "call or schema JSON" grammar (see "Call or JSON, opt-in" below). The request also carries `tool_choice` (parsed with llama.cpp's `common_chat_tool_choice_parse_oaicompat`) and, since 2026-12-07, `parallel_tool_calls` (read as llama-server reads it, default false; before, `chat_bridge.cpp` always set false, so run 115 got 0 / 60 two-call answers). The answer's `json_schema` goes with the tools only when no tool is callable (`tool_choice: "none"`); while tools are callable it is left out so calls work (since 2026-11-25, run 73, see "Answer constraint while tools are callable" below). A strict (not lazy) grammar from the template is fed the template's generation prompt first, as `common_sampler_init` does for tool-call grammars. |
-| [`native/speculative.rs`](src/native/speculative.rs), [`ffi/speculative_bridge.cpp`](src/ffi/speculative_bridge.cpp) | MTP speculative decoding. Settings `optimization.mtp`: `auto` (default: the runtime's load rules, then a guard in each answer that stops guessing where it is slower), `on`, `off` (load flag `--mtp`; `CLUAIZ_MTP=on` / `off` forces it on or off for tests (also `1`/`true`/`yes`, `0`/`false`/`no`; other values are logged and ignored); `CLUAIZ_MTP_N_MAX` = guesses per step (a numeric `CLUAIZ_MTP_DRAFT` is also accepted), default 3 as llama-server and 1 for `qwen4exp` (Pack-of-Pups) models; `CLUAIZ_MTP_DRAFT` = optional path to a separate draft GGUF; `CLUAIZ_MTP_PMIN` = least drafter probability, default 0). A model with NextN layers (Qwen3.5 / 3.6, GLM-4.5+, DeepSeek-V3, ...) is loaded with `load_mtp`; llama.cpp's own `draft-mtp` drafter (`common_speculative`) guesses the next tokens on an MTP context; `stream/decode.rs` decodes the token and its guesses in one batch and keeps a guess only when the target's sampler picks it, so the answer is the target's. The drafter sees every target decode (prompt chunks too). Media prompts do not draft; a context shift stops drafting for that answer. Its memory is not in the load plan yet (Auto turns MTP off when it would not fit next to the plan). |
+| [`native/speculative.rs`](src/native/speculative.rs), [`ffi/speculative_bridge.cpp`](src/ffi/speculative_bridge.cpp) | MTP and DFlash speculative decoding. A separate DFlash draft GGUF (`llama_model_dflash_variant`) uses `COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH` and a default draft context; MTP keeps `LLAMA_CONTEXT_TYPE_MTP` and `n_outputs_max = 1`. Settings `optimization.mtp`: `auto` (default: the runtime's load rules, then a guard in each answer that stops guessing where it is slower), `on`, `off` (load flag `--mtp`; `CLUAIZ_MTP=on` / `off` forces it on or off for tests (also `1`/`true`/`yes`, `0`/`false`/`no`; other values are logged and ignored); `CLUAIZ_MTP_N_MAX` = guesses per step (a numeric `CLUAIZ_MTP_DRAFT` is also accepted), default 3 as llama-server and 1 for `qwen4exp` (Pack-of-Pups) models; `CLUAIZ_MTP_DRAFT` = optional path to a separate draft GGUF; `CLUAIZ_MTP_PMIN` = least drafter probability, default 0). A model with NextN layers (Qwen3.5 / 3.6, GLM-4.5+, DeepSeek-V3, ...) is loaded with `load_mtp`; llama.cpp's own `draft-mtp` drafter (`common_speculative`) guesses the next tokens on an MTP context; `stream/decode.rs` decodes the token and its guesses in one batch and keeps a guess only when the target's sampler picks it, so the answer is the target's. The drafter sees every target decode (prompt chunks too). Media prompts do not draft; a context shift stops drafting for that answer. Its memory is not in the load plan yet (Auto turns MTP off when it would not fit next to the plan). |
 | [`moe_override.rs`](src/moe_override.rs) | `--n-cpu-moe N`: the routed experts of the first N blocks stay in RAM (a CPU buffer), everything else of those blocks (attention, shared weights, KV) on the GPU; the same tensor overrides llama.cpp builds (`CpuMoeOverrides`). |
 
 ## CPU backends on Windows: clang and LLVM OpenMP, as upstream (2026-11-23)
@@ -688,6 +688,20 @@ graph LR
     S -->|"first refusal or all kept"| R["KV of target and drafter cut after the last kept token"]
     R --> T
 ```
+
+### DFlash draft model
+
+`CLUAIZ_MTP_DRAFT` also accepts a DFlash-family draft GGUF, reported by `llama_model_dflash_variant`.
+The bridge selects llama.cpp's `COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH` drafter and a default context
+type, because DFlash decodes a whole noise block and needs its logits. MTP keeps
+`LLAMA_CONTEXT_TYPE_MTP` with `n_outputs_max = 1`. llama.cpp clamps DFlash's draft size to
+`block_size - 1`.
+
+Measured on 2026-12-28 with the Q4_0 Pack-of-Pups target and
+`dflash-Qwen4-35B-A3B-Q8_0-attninput.gguf` on Vulkan B390: `CLUAIZ_MTP_N_MAX=8` (7 drafted) gave
+16.80% acceptance (920/5475), 33.35 tokens/s on `code` (1.17x over no drafting), 17.69 on `chat`,
+and 23/23 on `e2e_chat.py`. `CLUAIZ_MTP_N_MAX=2` gave 43.75% acceptance (1.01x). The companion Q4_K
+MTP draft at one step is faster on this target and stays the default.
 
 ### Decisions and why
 

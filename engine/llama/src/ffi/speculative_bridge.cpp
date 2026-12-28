@@ -1,5 +1,5 @@
-// C ABI over llama.cpp's own speculative decoding (common/speculative.h), MTP only: the drafter
-// that reads the model's own multi-token-prediction (NextN) layers. The context and the drafter
+// C ABI over llama.cpp's own speculative decoding (common/speculative.h): MTP (the model's own
+// NextN layers) and DFlash (a separate block-diffusion draft model). The context and the drafter
 // are made the way llama-server makes them (`common_speculative_init_result`,
 // `common_speculative_init`); the target decode and the verification stay in Rust.
 #include "common.h"
@@ -25,11 +25,12 @@ static void cluaiz_mtp_error(char * err, size_t err_len, const char * text) {
     }
 }
 
-// The MTP draft context and llama.cpp's MTP drafter on it. The NextN layers come from `model_dft`
-// when a separate draft model is given (the MTP head as its own GGUF, swappable), else from the
-// target model's own NextN layers (loaded with `load_mtp`). `n_max`: the most tokens drafted per
-// step (llama-server: 3); `p_min`: the drafter's least probability for a guess to be drafted.
-// Returns null with a reason in `err` when the draft has no NextN layers or a context cannot be made.
+// The draft context and llama.cpp's drafter on it. `model_dft` may be an MTP head (NextN layers,
+// loaded with `load_mtp` as its own GGUF) or a DFlash-family draft model; when it is null the
+// NextN layers come from the target model itself. `n_max`: the most tokens drafted per step
+// (llama-server: 3; DFlash clamps it to block_size - 1); `p_min`: the drafter's least probability
+// for a guess to be drafted. Returns null with a reason in `err` when the draft has no usable
+// layers or a context cannot be made.
 extern "C" cluaiz_mtp * cluaiz_mtp_init(
         llama_model   * model_tgt,
         llama_model   * model_dft,
@@ -39,7 +40,13 @@ extern "C" cluaiz_mtp * cluaiz_mtp_init(
         char          * err,
         size_t          err_len) {
     llama_model * model = model_dft != nullptr ? model_dft : model_tgt;
-    if (llama_model_n_layer_nextn(model) <= 0) {
+    const bool is_dflash = llama_model_dflash_variant(model) != LLAMA_DFLASH_VARIANT_NONE;
+    if (is_dflash) {
+        if (model_dft == nullptr || llama_model_target_layer_ids_n(model_dft) == 0) {
+            cluaiz_mtp_error(err, err_len, "the DFlash draft model has no target layers");
+            return nullptr;
+        }
+    } else if (llama_model_n_layer_nextn(model) <= 0) {
         cluaiz_mtp_error(err, err_len, model_dft != nullptr
                 ? "the draft model has no multi-token-prediction layers"
                 : "the model has no multi-token-prediction layers");
@@ -47,25 +54,30 @@ extern "C" cluaiz_mtp * cluaiz_mtp_init(
     }
     auto * mtp = new cluaiz_mtp();
     try {
-        mtp->params.speculative.types       = { COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
+        mtp->params.speculative.types = { is_dflash
+                ? COMMON_SPECULATIVE_TYPE_DRAFT_DFLASH
+                : COMMON_SPECULATIVE_TYPE_DRAFT_MTP };
         mtp->params.speculative.draft.n_max = n_max;
         // a draft stops at the first guess the drafter gives less than p_min (llama-server
         // --spec-draft-p-min; 0 = always draft n_max)
         mtp->params.speculative.draft.p_min = p_min;
 
-        // common_speculative_init_result + common_base_params_to_speculative: an MTP context type,
-        // the target's context size, no recurrent snapshots of its own, one output
+        // common_speculative_init_result + common_base_params_to_speculative: the target's context
+        // size, no recurrent snapshots of its own, one sequence
         llama_context_params cparams = llama_context_default_params();
-        cparams.ctx_type        = LLAMA_CONTEXT_TYPE_MTP;
+        cparams.ctx_type        = is_dflash ? LLAMA_CONTEXT_TYPE_DEFAULT : LLAMA_CONTEXT_TYPE_MTP;
         cparams.n_ctx           = llama_n_ctx(ctx_tgt);
         cparams.n_batch         = llama_n_batch(ctx_tgt);
         cparams.n_ubatch        = llama_n_ubatch(ctx_tgt);
         cparams.n_seq_max       = 1;
         cparams.n_rs_seq        = 0;
-        // One drafted token is read per step (common_base_params_to_speculative): without this the
-        // context keeps logits for a whole batch (512 x the vocabulary, 0.5 GB for Qwen3.5's 248k)
-        cparams.n_outputs_max         = 1;
-        cparams.n_outputs_max_per_seq = 1;
+        // MTP reads one drafted token per step; without this the context keeps logits for a whole
+        // batch (512 x the vocabulary, 0.5 GB for Qwen3.5's 248k). DFlash decodes a whole noise
+        // block and needs its logits, so keep the default for DFlash.
+        if (!is_dflash) {
+            cparams.n_outputs_max         = 1;
+            cparams.n_outputs_max_per_seq = 1;
+        }
         cparams.n_threads       = llama_n_threads(ctx_tgt);
         cparams.n_threads_batch = llama_n_threads_batch(ctx_tgt);
         cparams.ctx_other       = ctx_tgt;
