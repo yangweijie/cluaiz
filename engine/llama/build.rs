@@ -112,9 +112,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // cmake-rs replaces CMAKE_<LANG>_FLAGS_RELEASE on MSVC and drops every /O flag, so ggml's CPU code
     // was compiled unoptimized (/Od). Give it CMake's own Release flags back (what upstream builds use).
+    // ROCm on Windows compiles CXX (including HIP .cu files) with clang++'s GNU driver, which rejects /MD and /O2.
+    let rocm_windows = target_os == "windows" && env::var("CARGO_FEATURE_ROCM").is_ok();
     if env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        let flags = if rocm_windows { "-O3 -DNDEBUG" } else { "/MD /O2 /Ob2 /DNDEBUG" };
         for lang in ["C", "CXX"] {
-            config.define(format!("CMAKE_{}_FLAGS_RELEASE", lang), "/MD /O2 /Ob2 /DNDEBUG");
+            config.define(format!("CMAKE_{}_FLAGS_RELEASE", lang), flags);
         }
     }
 
@@ -178,9 +181,36 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let Ok(v) = env::var("DPCPP_CC")  { config.define("CMAKE_C_COMPILER",   &v); }
     }
 
-    // Use MSVC-style flags only on Windows.
-    if target_os == "windows" {
+    // Use MSVC-style flags only on Windows (ROCm clang++ on Windows uses GNU-style flags).
+    if target_os == "windows" && !feature_rocm {
         config.cxxflag("/EHsc");
+    }
+
+    // ROCm HIP on Windows: the fork's ggml-hip builds .cu files as LANGUAGE CXX with clang++, and hip::device
+    // adds -x hip and --offload-arch from GPU_TARGETS. Use Ninja, ROCm's clang/clang++ and the ROCm SDK prefix.
+    if rocm_windows {
+        let rocm_root = env::var("CLUAIZ_ROCM_PATH")
+            .or_else(|_| env::var("ROCM_PATH"))
+            .map_err(|_| "Windows ROCm build needs CLUAIZ_ROCM_PATH or ROCM_PATH set to the ROCm SDK root")?;
+        let rocm_root = rocm_root.replace('\\', "/");
+        let llvm_bin = format!("{rocm_root}/lib/llvm/bin");
+        let arch = env::var("GPU_TARGETS").unwrap_or_else(|_| "gfx1032".to_string());
+        println!("cargo:rerun-if-env-changed=CLUAIZ_ROCM_PATH");
+        println!("cargo:rerun-if-env-changed=ROCM_PATH");
+        println!("cargo:rerun-if-env-changed=GPU_TARGETS");
+        config.generator("Ninja");
+        config.env("ROCM_PATH", &rocm_root);
+        config.define("ROCM_PATH", &rocm_root);
+        config.define("CMAKE_PREFIX_PATH", &rocm_root);
+        config.define("CMAKE_C_COMPILER", format!("{llvm_bin}/clang.exe"));
+        config.define("CMAKE_CXX_COMPILER", format!("{llvm_bin}/clang++.exe"));
+        config.define("CMAKE_C_FLAGS", "");
+        config.define(
+            "CMAKE_CXX_FLAGS",
+            format!("--rocm-path={rocm_root} --rocm-device-lib-path={rocm_root}/lib/llvm/amdgcn/bitcode"),
+        );
+        config.define("GPU_TARGETS", &arch);
+        config.define("CMAKE_HIP_ARCHITECTURES", &arch);
     }
     // A GPU pack finds the runtime libraries shipped beside it (cudart, cuBLAS)
     if dynamic_backends && target_os == "linux" {
@@ -209,7 +239,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("cargo:rerun-if-changed=src/ffi/memory_bridge.cpp");
     println!("cargo:rerun-if-changed=src/ffi/speculative_bridge.cpp");
     let mut bridge = cc::Build::new();
-    if bridge.get_compiler().is_like_msvc() {
+    if rocm_windows {
+        if let Ok(root) = env::var("CLUAIZ_ROCM_PATH").or_else(|_| env::var("ROCM_PATH")) {
+            bridge.compiler(format!("{}/lib/llvm/bin/clang++.exe", root.replace('\\', "/")));
+        }
+        // clang++'s GNU driver does not define _DLL by itself; without it the MSVC headers
+        // emit RuntimeLibrary=MT_StaticRelease while Rust and ONNX Runtime link the DLL CRT.
+        bridge
+            .static_crt(false)
+            .define("_DLL", None)
+            .define("_MT", None)
+            .flag("-Xclang")
+            .flag("--dependent-lib=msvcrt");
+    }
+    // clang++'s GNU driver on Windows already reads UTF-8 source and rejects MSVC /utf-8.
+    if bridge.get_compiler().is_like_msvc() && !rocm_windows {
         // The fork's sources are UTF-8 (common/jinja/utils.h); MSVC would read them in the system code page
         // and stop at a newline inside a string literal. Its own CMake build passes the same flag
         bridge.flag("/utf-8");

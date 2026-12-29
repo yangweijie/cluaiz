@@ -127,6 +127,15 @@ The bridges include the fork's `common/`, and `common/jinja/utils.h` holds a cha
 reads a file without a byte order mark in the system code page, and code page 936 turned those bytes into
 `error C2001: newline in constant`. The fork's own CMake build passes the same flag.
 
+**Windows ROCm/HIP build.** With `--features rocm` on Windows, `build.rs` uses the Ninja generator and ROCm's
+`clang` / `clang++` from `<rocm>/lib/llvm/bin`. Set `CLUAIZ_ROCM_PATH` (or `ROCM_PATH`) to the ROCm SDK root and
+`GPU_TARGETS` to the card architecture (default `gfx1032`). CXX flags get `--rocm-path` and
+`--rocm-device-lib-path` (the wheel layout keeps bitcode under `lib/llvm/amdgcn/bitcode`, which `--rocm-path` alone misses). The fork compiles `ggml-hip` `.cu` files as C++ with
+`-x hip` from `hip::device`; `build.rs` skips the MSVC `/EHsc` and `/MD /O2` flags and `/utf-8` on the C++ bridge
+for this case. Example: `cargo build --release -p cmd --no-default-features --features rocm` with
+`LIBCLANG_PATH=<rocm>/lib/llvm/bin`. On a machine without LLVM `libomp.dll` beside ROCm's clang, the second LLVM
+CPU pass is skipped and the main Ninja build's clang CPU modules are used.
+
 **Rule from now on.** Build each backend with the toolchain upstream's release uses for it. On every llama.cpp
 upgrade, read upstream's `.github/workflows/release.yml` (toolchains and CMake options per backend) against this
 `build.rs`.
