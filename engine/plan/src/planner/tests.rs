@@ -630,6 +630,70 @@ fn a_moe_split_gets_the_share_of_the_correction_its_gpu_weights_are() {
 }
 
 #[test]
+fn the_moe_split_offers_the_expert_layers_that_fit_on_the_gpu() {
+    let s = settings(ContextSetting::Auto, KvCacheQuantization::Auto);
+    // A size no other test uses: the measurements are process-wide
+    let mut g = moe_like();
+    g.file_size_bytes = 6_000_008;
+    let live = hw(8.0, 32.0);
+    let plan = Planner::plan_with_gap("m", &g, &live, &s);
+    let resident = plan
+        .candidates
+        .iter()
+        .find(|c| c.name == "MoE split, expert layers on GPU")
+        .expect("the placement with the expert layers on the GPU");
+    // Whole expert layers on the GPU, the rest in RAM, and no cache between them
+    assert!(resident.n_cpu_moe > 0 && resident.n_cpu_moe < g.block_count as u32, "{}", resident.reason);
+    assert_eq!(resident.moe_cache_bytes, 0);
+    assert!(resident.feasible, "{}", resident.reason);
+    // The rule's pick stays the placement with the cache: only a measurement moves the plan
+    let cache = plan.candidates.iter().find(|c| c.name == "MoE split").unwrap();
+    assert!(cache.moe_cache_bytes > 0, "{}", cache.reason);
+    assert_eq!(plan.n_cpu_moe, cache.n_cpu_moe, "{}", plan.explanation);
+
+    // No room for a whole expert layer: the placement is not offered
+    let small = Planner::plan_with_gap("m", &g, &hw(1.2, 32.0), &s);
+    assert!(small.candidates.iter().all(|c| c.name != "MoE split, expert layers on GPU"));
+}
+
+#[test]
+fn a_measured_expert_layers_on_the_gpu_placement_replaces_the_cache_one() {
+    use crate::speed::{Signature, Test};
+    let s = settings(ContextSetting::Auto, KvCacheQuantization::Auto);
+    // A size no other test uses: the measurements are process-wide
+    let mut g = moe_like();
+    g.file_size_bytes = 6_000_009;
+    let live = hw(8.0, 32.0);
+    let plan = Planner::plan_with_gap("m", &g, &live, &s);
+    let cache = plan.candidates.iter().find(|c| c.name == "MoE split").unwrap().clone();
+    let resident = plan
+        .candidates
+        .iter()
+        .find(|c| c.name == "MoE split, expert layers on GPU")
+        .expect("the placement with the expert layers on the GPU")
+        .clone();
+    let (ctx, kv) = (plan.context_window, plan.kv_cache_type);
+    // Nothing measured: the rule's pick stays
+    assert_eq!(plan.n_cpu_moe, cache.n_cpu_moe, "{}", plan.explanation);
+
+    // Both measured: the expert layers on the GPU generate faster, so they are loaded
+    crate::speed::record(Test::Generation, &g, &s, ctx, kv, &Signature::of(&cache), 10.0);
+    crate::speed::record(Test::Generation, &g, &s, ctx, kv, &Signature::of(&resident), 18.0);
+    let measured = Planner::plan_with_gap("m", &g, &live, &s);
+    assert_eq!(measured.n_cpu_moe, resident.n_cpu_moe, "{}", measured.explanation);
+    assert!(measured.explanation.contains("measured faster"), "{}", measured.explanation);
+
+    // The user placement is never replaced
+    let mut manual = s.clone();
+    manual.optimization.n_gpu_layers = Some(-1);
+    manual.optimization.n_cpu_moe = Some(resident.n_cpu_moe);
+    manual.optimization.set_context_setting(ContextSetting::Custom(ctx));
+    manual.optimization.kv_cache_quantization = kv;
+    let pinned = Planner::plan_with_gap("m", &g, &live, &manual);
+    assert_eq!(pinned.n_cpu_moe, resident.n_cpu_moe, "{}", pinned.explanation);
+}
+
+#[test]
 fn a_load_that_left_too_little_vram_steps_down_once_and_never_reloads_the_same_plan() {
     // A size no other test uses: the learned margin is kept per model
     let g = qwen3_like(2.23);

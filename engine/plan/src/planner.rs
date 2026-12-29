@@ -575,6 +575,32 @@ impl Planner {
                 c.moe_cache_cpu_share = cache.cpu_share;
             }
             candidates.push(c);
+
+            // STEP 2c (MoE) - the expert layers that fit in VRAM stay there: their experts are read
+            // from VRAM instead of going through the MoE cache. Measured on a slow PCIe link (RX
+            // 6600M, 8 GB, 2026-12-29): 11 of 41 layers resident gave 17.8 t/s where the same split
+            // with every expert in RAM and a 4.5 GB cache gave 11.9 t/s. The cache wins on a fast
+            // link (L4, run 13c: 52.9 t/s against 35.6 t/s for whole layers resident), so this
+            // placement is a candidate and not the rule's pick: `cluaiz bench --placements` measures
+            // it and the planner then loads the faster one.
+            if n_layers > 1 && n_cpu_moe == n_layers {
+                // The last layers stay on the GPU (llama.cpp keeps the experts of the layers from
+                // n_cpu_moe on): the count that fits is the one whose last k layers fit in the VRAM
+                let resident = (1..n_layers)
+                    .rev()
+                    .find(|&k| place(-1, n_layers - k, true).vram <= vram_usable);
+                if let Some(k) = resident {
+                    let n_gpu_moe = n_layers - k;
+                    let p = place(-1, n_gpu_moe, true);
+                    candidates.push(Self::candidate(
+                        "MoE split, expert layers on GPU", PlacementTier::MoeSplit, -1, n_gpu_moe as u32, true, ctx, &p,
+                        ram_budget, 0, true,
+                        format!("attention/shared {:.2} + KV {:.2} + buffers {:.2} on GPU, experts of {} / {} layers on GPU ({:.2} GB), experts of {} layers in RAM ({:.2} GB)",
+                            gib(w.full_gpu() - experts), gib(kv_total), gib(gpu_logits_for(w.full_gpu() - experts)), k, n_layers,
+                            gib(w.layer_experts[n_layers - k..].iter().sum()), n_gpu_moe, gib(w.layer_experts[..n_gpu_moe].iter().sum())),
+                    ));
+                }
+            }
         }
 
         // STEP 2b (MoE) - when the attention of every layer does not fit: every expert in RAM, output head +

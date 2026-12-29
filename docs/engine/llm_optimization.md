@@ -40,6 +40,11 @@ split, CPU only. `cluaiz bench <model> --placements` runs the speed test (llama-
 numbers in `config/vram_margins.json`. A plain `cluaiz bench <model>` keeps the numbers of the
 placement it loaded with.
 
+For a MoE model that does not fit in VRAM, the plan offers one more placement: the expert layers
+that fit in VRAM stay there and their experts are read from VRAM, with no MoE cache in between (the
+candidate `MoE split, expert layers on GPU`). It is faster on a slow PCIe link and slower on a fast
+one, so it is measured like the other placements and never chosen by the rule order.
+
 From then on the planner loads another placement instead of the rule-order one when both were
 measured, it generates at least 5% faster, and it does not read prompts more than 5% slower. A
 measurement still counts when free VRAM moves the split by up to 2 blocks. A normal load never

@@ -1,0 +1,29 @@
+║   • Mode            : MoE split (attention on GPU, experts in RAM)
+║   • MoE split        [FITS]     VRAM  7.45 GB | RAM 24.62 GB | attention/shared 2.13 + KV 0.24 + buffers 0.42 on GPU,
+║   • MoE split, expert layers on GPU [FITS]     VRAM  7.10 GB | RAM 20.20 GB | attention/shared 2.13 + KV 0.24 + buffe
+║   • GPU + RAM split  [FITS]     VRAM  7.05 GB | RAM 20.24 GB | 15 / 41 blocks + output head on GPU (7.05 GB), 26 bloc
+║   • CPU only         [FITS]     VRAM  0.00 GB | RAM 27.47 GB | weights 26.75 + KV 0.24 + logits 0.47 = 27.47 GB in RA
+  placement  MoE split (attention on GPU, experts in RAM)
+running tg48 on MoE split (attention on GPU, experts in RAM) (1 runs)...
+║   • Mode            : MoE split (attention on GPU, experts in RAM)
+║   • MoE split        [FITS]     VRAM  7.40 GB | RAM 24.62 GB | attention/shared 2.13 + KV 0.24 + buffers 0.42 on GPU,
+║   • MoE split, expert layers on GPU [FITS]     VRAM  7.10 GB | RAM 20.20 GB | attention/shared 2.13 + KV 0.24 + buffe
+║   • GPU + RAM split  [FITS]     VRAM  7.05 GB | RAM 20.24 GB | 15 / 41 blocks + output head on GPU (7.05 GB), 26 bloc
+║   • CPU only         [FITS]     VRAM  0.00 GB | RAM 27.47 GB | weights 26.75 + KV 0.24 + logits 0.47 = 27.47 GB in RA
+  placement  MoE split (attention on GPU, experts in RAM)
+running tg48 on MoE split (attention on GPU, experts in RAM) (1 runs)...
+║   • Mode            : GPU + RAM split
+║   • MoE split        [FITS]     VRAM  7.40 GB | RAM 24.62 GB | attention/shared 2.13 + KV 0.24 + buffers 0.42 on GPU,
+║   • MoE split, expert layers on GPU [FITS]     VRAM  7.10 GB | RAM 20.20 GB | attention/shared 2.13 + KV 0.24 + buffe
+║   • GPU + RAM split  [FITS]     VRAM  7.05 GB | RAM 20.24 GB | 15 / 41 blocks + output head on GPU (7.05 GB), 26 bloc
+║   • CPU only         [FITS]     VRAM  0.00 GB | RAM 27.47 GB | weights 26.75 + KV 0.24 + logits 0.47 = 27.47 GB in RA
+  placement  GPU + RAM split
+running tg48 on GPU + RAM split (1 runs)...
+║   • Mode            : CPU only
+║   • CPU only         [FITS]     VRAM  0.00 GB | RAM 27.47 GB | weights 26.75 + KV 0.24 + logits 0.47 = 27.47 GB in RA
+  placement  CPU only
+running tg48 on CPU only (1 runs)...
+    "placement": "MoE split (attention on GPU, experts in RAM)",
+    "placement": "MoE split (attention on GPU, experts in RAM)",
+    "placement": "GPU + RAM split",
+    "placement": "CPU only",

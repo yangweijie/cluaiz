@@ -1,0 +1,59 @@
+# MTP draft window and confidence threshold, RX 6600M, Qwen4-35B-A3B UD-IQ3_XXS
+# placement: --n-cpu-moe 30 --cache-type-k q8_0 --cache-type-v q8_0 --vram-buffer 0.4 -t 9 --mtp on
+# 128 tokens generated, greedy, one run each
+N_MAX=1 2026-12-29T09:01:16.373234Z  INFO 🔮 [MTP] Drafting up to 1 tokens per step with the model's 1 NextN layer(s)
+N_MAX=1 2026-12-29T09:01:35.730815Z  INFO 🔮 [MTP] 56 of 71 guessed tokens accepted (79%)
+N_MAX=1 prompt eval      39 tokens      4.10 s      9.52 tokens/s
+N_MAX=1 eval            128 tokens      7.09 s     18.07 tokens/s
+N_MAX=2 2026-12-29T09:01:42.409301Z  INFO 🔮 [MTP] Drafting up to 2 tokens per step with the model's 1 NextN layer(s)
+N_MAX=2 2026-12-29T09:02:01.696280Z  INFO 🔮 [MTP] 65 of 123 guessed tokens accepted (53%)
+N_MAX=2 prompt eval      39 tokens      3.95 s      9.88 tokens/s
+N_MAX=2 eval            127 tokens      8.06 s     15.75 tokens/s
+N_MAX=3 2026-12-29T09:02:08.139188Z  INFO 🔮 [MTP] Drafting up to 3 tokens per step with the model's 1 NextN layer(s)
+N_MAX=3 2026-12-29T09:02:27.338960Z  INFO 🔮 [MTP] 67 of 178 guessed tokens accepted (38%)
+N_MAX=3 prompt eval      39 tokens      2.81 s     13.89 tokens/s
+N_MAX=3 eval            127 tokens      9.18 s     13.84 tokens/s
+N_MAX=4 2026-12-29T09:02:33.800268Z  INFO 🔮 [MTP] Drafting up to 4 tokens per step with the model's 1 NextN layer(s)
+N_MAX=4 2026-12-29T09:02:54.465388Z  INFO 🔮 [MTP] 66 of 241 guessed tokens accepted (27%)
+N_MAX=4 prompt eval      39 tokens      2.75 s     14.18 tokens/s
+N_MAX=4 eval            127 tokens     10.82 s     11.74 tokens/s
+N_MAX=6 2026-12-29T09:03:01.037379Z  INFO 🔮 [MTP] Drafting up to 6 tokens per step with the model's 1 NextN layer(s)
+N_MAX=6 2026-12-29T09:03:24.823191Z  INFO 🔮 [MTP] 66 of 361 guessed tokens accepted (18%)
+N_MAX=6 prompt eval      39 tokens      2.73 s     14.27 tokens/s
+N_MAX=6 eval            128 tokens     13.99 s      9.15 tokens/s
+N_MAX=8 2026-12-29T09:03:31.409588Z  INFO 🔮 [MTP] Drafting up to 8 tokens per step with the model's 1 NextN layer(s)
+N_MAX=8 2026-12-29T09:03:58.894206Z  INFO 🔮 [MTP] 66 of 472 guessed tokens accepted (14%)
+N_MAX=8 prompt eval      39 tokens      2.75 s     14.17 tokens/s
+N_MAX=8 eval            128 tokens     17.69 s      7.23 tokens/s
+N_MAX=4 PMIN=0.3 2026-12-29T09:04:27.304996Z  INFO 🔮 [MTP] Drafting up to 4 tokens per step with the model's 1 NextN layer(s)
+N_MAX=4 PMIN=0.3 2026-12-29T09:04:47.745769Z  INFO 🔮 [MTP] 60 of 191 guessed tokens accepted (31%)
+N_MAX=4 PMIN=0.3 prompt eval      39 tokens      2.81 s     13.85 tokens/s
+N_MAX=4 PMIN=0.3 eval            128 tokens     10.51 s     12.18 tokens/s
+N_MAX=8 PMIN=0.3 2026-12-29T09:04:54.056162Z  INFO 🔮 [MTP] Drafting up to 8 tokens per step with the model's 1 NextN layer(s)
+N_MAX=8 PMIN=0.3 2026-12-29T09:05:16.346699Z  INFO 🔮 [MTP] 61 of 245 guessed tokens accepted (25%)
+N_MAX=8 PMIN=0.3 prompt eval      39 tokens      2.79 s     13.99 tokens/s
+N_MAX=8 PMIN=0.3 eval            128 tokens     12.47 s     10.27 tokens/s
+N_MAX=4 PMIN=0.5 2026-12-29T09:05:22.895992Z  INFO 🔮 [MTP] Drafting up to 4 tokens per step with the model's 1 NextN layer(s)
+N_MAX=4 PMIN=0.5 2026-12-29T09:05:41.055345Z  INFO 🔮 [MTP] 62 of 107 guessed tokens accepted (58%)
+N_MAX=4 PMIN=0.5 prompt eval      39 tokens      2.73 s     14.29 tokens/s
+N_MAX=4 PMIN=0.5 eval            128 tokens      8.42 s     15.21 tokens/s
+N_MAX=8 PMIN=0.5 2026-12-29T09:05:47.503594Z  INFO 🔮 [MTP] Drafting up to 8 tokens per step with the model's 1 NextN layer(s)
+N_MAX=8 PMIN=0.5 2026-12-29T09:06:05.181827Z  INFO 🔮 [MTP] 62 of 88 guessed tokens accepted (70%)
+N_MAX=8 PMIN=0.5 prompt eval      39 tokens      2.79 s     13.97 tokens/s
+N_MAX=8 PMIN=0.5 eval            128 tokens      7.71 s     16.60 tokens/s
+N_MAX=4 PMIN=0.7 2026-12-29T09:06:11.631013Z  INFO 🔮 [MTP] Drafting up to 4 tokens per step with the model's 1 NextN layer(s)
+N_MAX=4 PMIN=0.7 2026-12-29T09:06:29.728528Z  INFO 🔮 [MTP] 50 of 71 guessed tokens accepted (70%)
+N_MAX=4 PMIN=0.7 prompt eval      39 tokens      2.75 s     14.16 tokens/s
+N_MAX=4 PMIN=0.7 eval            128 tokens      8.29 s     15.43 tokens/s
+N_MAX=8 PMIN=0.7 2026-12-29T09:06:36.226183Z  INFO 🔮 [MTP] Drafting up to 8 tokens per step with the model's 1 NextN layer(s)
+N_MAX=8 PMIN=0.7 2026-12-29T09:06:54.418994Z  INFO 🔮 [MTP] 50 of 71 guessed tokens accepted (70%)
+N_MAX=8 PMIN=0.7 prompt eval      39 tokens      2.82 s     13.82 tokens/s
+N_MAX=8 PMIN=0.7 eval            128 tokens      8.37 s     15.29 tokens/s
+N_MAX=4 PMIN=0.8 2026-12-29T09:07:00.901289Z  INFO 🔮 [MTP] Drafting up to 4 tokens per step with the model's 1 NextN layer(s)
+N_MAX=4 PMIN=0.8 2026-12-29T09:07:19.130417Z  INFO 🔮 [MTP] 47 of 62 guessed tokens accepted (76%)
+N_MAX=4 PMIN=0.8 prompt eval      39 tokens      2.75 s     14.18 tokens/s
+N_MAX=4 PMIN=0.8 eval            128 tokens      8.41 s     15.22 tokens/s
+N_MAX=8 PMIN=0.8 2026-12-29T09:07:25.648329Z  INFO 🔮 [MTP] Drafting up to 8 tokens per step with the model's 1 NextN layer(s)
+N_MAX=8 PMIN=0.8 2026-12-29T09:07:43.820051Z  INFO 🔮 [MTP] 47 of 62 guessed tokens accepted (76%)
+N_MAX=8 PMIN=0.8 prompt eval      39 tokens      2.77 s     14.06 tokens/s
+N_MAX=8 PMIN=0.8 eval            128 tokens      8.42 s     15.20 tokens/s

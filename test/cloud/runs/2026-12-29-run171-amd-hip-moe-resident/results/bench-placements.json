@@ -1,0 +1,78 @@
+[
+  {
+    "model": "qwen4exp 35B.A3B IQ3_XXS - 3.0625 bpw",
+    "model_id": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    "size_bytes": 28724215296,
+    "n_params": 56376690560,
+    "placement": "MoE split (attention on GPU, experts in RAM)",
+    "n_gpu_layers": -1,
+    "n_cpu_moe": 41,
+    "n_ctx": 16384,
+    "test": "tg48",
+    "samples_ns": [
+      5723574900
+    ],
+    "samples_ts": [
+      8.386367058811443
+    ],
+    "avg_ts": 8.386367058811443,
+    "stdev_ts": 0.0
+  },
+  {
+    "model": "qwen4exp 35B.A3B IQ3_XXS - 3.0625 bpw",
+    "model_id": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    "size_bytes": 28724215296,
+    "n_params": 56376690560,
+    "placement": "MoE split (attention on GPU, experts in RAM)",
+    "n_gpu_layers": -1,
+    "n_cpu_moe": 29,
+    "n_ctx": 16384,
+    "test": "tg48",
+    "samples_ns": [
+      3375392400
+    ],
+    "samples_ts": [
+      14.220568844084617
+    ],
+    "avg_ts": 14.220568844084617,
+    "stdev_ts": 0.0
+  },
+  {
+    "model": "qwen4exp 35B.A3B IQ3_XXS - 3.0625 bpw",
+    "model_id": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    "size_bytes": 28724215296,
+    "n_params": 56376690560,
+    "placement": "GPU + RAM split",
+    "n_gpu_layers": 16,
+    "n_cpu_moe": 0,
+    "n_ctx": 16384,
+    "test": "tg48",
+    "samples_ns": [
+      4474785100
+    ],
+    "samples_ts": [
+      10.726772108005813
+    ],
+    "avg_ts": 10.726772108005813,
+    "stdev_ts": 0.0
+  },
+  {
+    "model": "qwen4exp 35B.A3B IQ3_XXS - 3.0625 bpw",
+    "model_id": "Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf",
+    "size_bytes": 28724215296,
+    "n_params": 56376690560,
+    "placement": "CPU only",
+    "n_gpu_layers": 0,
+    "n_cpu_moe": 0,
+    "n_ctx": 16384,
+    "test": "tg48",
+    "samples_ns": [
+      4888831400
+    ],
+    "samples_ts": [
+      9.818297272432018
+    ],
+    "avg_ts": 9.818297272432018,
+    "stdev_ts": 0.0
+  }
+]

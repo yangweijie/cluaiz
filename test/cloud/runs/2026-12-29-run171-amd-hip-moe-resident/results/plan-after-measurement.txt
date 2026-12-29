@@ -1,0 +1,15 @@
+║   • Model ID        : Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+║   • Mode            : MoE split (attention on GPU, experts in RAM)
+║   • llama.cpp       : n_gpu_layers = -1 | n_cpu_moe = 29 | n_ctx = 16384 | KV Kv8 | offload_kqv = 1 | op_offload = 1
+║   • Reason         : MoE split, expert layers on GPU: measured faster (14.2 t/s vs 8.4 t/s for MoE split); attention/
+2026-12-29T09:09:33.063763Z  INFO 🧬 [Native-Llama] Loading model: D:\git\python\Strata-Data\Models\qwen4-35b-a3b\Qwen4
+2026-12-29T09:09:37.686600Z  INFO 🧬 [Native-Llama] Starting DNA Discovery for: "D:\\git\\python\\Strata-Data\\Models\\
+2026-12-29T09:09:37.690513Z  INFO 🔍 [Native-Llama] Model Header Truth: is_pure_recurrent=false
+84 | n_gpu_layers -1 n_cpu_moe 29
+2026-12-29T09:09:45.072032Z  INFO ✅ [EngineHost] Model successfully loaded into unified process space: D:\git\python\St
+rata-Data\Models\qwen4-35b-a3b\Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+  reason     MoE split, expert layers on GPU: measured faster (14.2 t/s vs 8.4 t/s for MoE split); attention/shared 2.1
+║   • Model ID        : Qwen4-35B-A3B-UD-IQ3_XXS-00001-of-00002.gguf
+║   • Mode            : MoE split (attention on GPU, experts in RAM)
+║   • llama.cpp       : n_gpu_layers = -1 | n_cpu_moe = 29 | n_ctx = 16384 | KV Kv8 | offload_kqv = 1 | op_offload = 1
+║   • Reason         : MoE split, expert layers on GPU: measured faster (14.2 t/s vs 8.4 t/s for MoE split); attention/

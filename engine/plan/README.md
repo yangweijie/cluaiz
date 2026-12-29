@@ -165,6 +165,43 @@ cache.
 - **Not tested yet:** Windows laptops, Vulkan and ROCm builds, and pinned experts (`-lm mlock`, which
   run 13 found faster but Cluaiz does not set). The measured rows above are CUDA on Linux.
 
+## Expert layers on the GPU (a candidate, not the rule's pick)
+
+The MoE split keeps every expert in RAM and gives the VRAM left to llama.cpp's MoE cache. The
+alternative keeps the expert layers that fit in VRAM there and reads their experts from VRAM, with no
+cache in between. The planner offers it as the candidate `MoE split, expert layers on GPU`.
+
+Which one is faster depends on the PCIe link, not on the model:
+
+| GPU | Link | Every expert in RAM + cache | Expert layers on the GPU |
+|---|---|---|---|
+| L4 (run 13c, gpt-oss-20b, 8192 ctx) | PCIe 4.0 x16 | 52.9 t/s | 35.6 t/s |
+| RX 6600M, 8 GB (2026-12-29, Qwen4-35B-A3B UD-IQ3_XXS, 16384 ctx) | PCIe 4.0 x4 | 8.4 t/s | **14.2 t/s** |
+
+On the RX 6600M the cache has to upload every expert the 3.9 GB cache does not hold, and the link is
+seven times slower than the L4's. The plan offers both and the faster one is measured, never assumed:
+
+- `cluaiz bench --placements` measures every candidate of the plan and keeps the numbers
+  ([`speed.rs`](src/speed.rs)).
+- The planner loads the placement that was measured faster (STEP 4), as long as it does not read
+  prompts more slowly. Without a measurement the rule order stands, so a model nobody measured
+  keeps the placement the rules give it.
+- The plan banner then says `MoE split, expert layers on GPU: measured faster (14.2 t/s against
+  8.4 t/s for MoE split)`.
+- The user's own `--n-cpu-moe` still wins over both.
+
+Measured on the RX 6600M (Windows 11, HIP build, 9 threads, KV Q8_0, 0.4 GB of VRAM kept free,
+`cluaiz bench --placements`, generation t/s):
+
+| Placement | t/s |
+|---|---|
+| MoE split, every expert in RAM, 4.2 GB cache | 8.4 |
+| **MoE split, expert layers on GPU (experts of 12 / 41 layers in VRAM)** | **14.2** |
+| GPU + RAM split (16 / 41 blocks on the GPU) | 10.7 |
+
+The placement keeps as many whole expert layers as fit in the VRAM the plan may use. Without a
+measurement it is not chosen, because the cache is the faster one on a fast link.
+
 ## MoE expert prefetch (llama.cpp fork; Auto on only for the measured shape)
 
 Right before llama.cpp's MoE cache uploads the experts a layer selected, the fork asks the OS to read
